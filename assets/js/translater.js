@@ -481,8 +481,20 @@
       }
     });
 
+    function consumeHandoff(model) {
+      if (!model) return;
+      window.DDB_TR_HANDOFF = null;
+      loadModel(model);
+      ui.toast('Loaded model from designER', 'ok');
+    }
+
     addTable('');
     renderTables(); renderSrc(); renderOut();
+    if (window.DDB_TR_HANDOFF) consumeHandoff(window.DDB_TR_HANDOFF);
+    window.addEventListener('ddb:translater-load', function (ev) {
+      var m = (ev && ev.detail && ev.detail.model) || window.DDB_TR_HANDOFF;
+      if (m) consumeHandoff(m);
+    });
   }
 
   if (window.DDB && DDB.registerTool) DDB.registerTool('translater', { title: 'translatER · ER → schema', mount: mount });

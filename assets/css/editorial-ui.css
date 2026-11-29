@@ -2401,3 +2401,40 @@ html[data-motion="off"] *::after {
   animation: none !important;
   transition: none !important;
 }
+
+/* designER polish: schema actions, composite unique row, participant role, FK chip */
+.schema-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.schema-uniq-row {
+  padding: 5px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink-2);
+  background: var(--surface, #f8fafc);
+  border-top: 1px dashed var(--border);
+}
+.participant-role {
+  display: grid;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.participant-role input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+.er-fk:not(.er-fk-pk) {
+  border-color: var(--border-strong);
+  background: var(--surface, #f8fafc);
+}
+.er-fk:not(.er-fk-pk) .er-fk-k {
+  background: var(--ink-2);
+  color: #fff;
+}

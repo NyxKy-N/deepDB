@@ -931,7 +931,11 @@ const ROUTES = {
       writePanels(panels);
       applyPanels(body, panels);
       const open = !compact;
-      body.querySelectorAll('.m-acc').forEach(function (d) { d.open = open; });
+      body.querySelectorAll('.m-acc').forEach(function (d) {
+        d.classList.toggle('open', open);
+        const h = d.querySelector('.m-acc-head');
+        if (h) h.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
     });
   });
 

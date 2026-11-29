@@ -152,6 +152,8 @@
       composite: !!a.composite,
       x: numOrNull(a.x),
       y: numOrNull(a.y),
+      ox: numOrNull(a.ox),
+      oy: numOrNull(a.oy),
       children: (a.children || []).map(function (c) {
         return { id: c.id || uid('c'), name: c.name || 'child', type: c.type || 'AUTO', key: !!c.key, partial: !!c.partial, multi: !!c.multi, min: Number(c.min) === 1 ? 1 : 0, nocard: c.nocard !== false, x: numOrNull(c.x), y: numOrNull(c.y),
           ox: numOrNull(c.ox), oy: numOrNull(c.oy) };
@@ -231,10 +233,10 @@
           { name: 'id', type: 'INT', key: true }, { name: 'name', type: 'VARCHAR(64)' }
         ] },
         { id: 'ent_prof', name: 'Professor', x: 320, y: 250, attributes: [
-          { name: 'id', type: 'INT', key: true }, { name: 'name', type: 'VARCHAR(64)' }, { name: 'email', type: 'VARCHAR(255)' }
+          { name: 'email', type: 'VARCHAR(255)' }, { name: 'office', type: 'VARCHAR(64)' }
         ] },
         { id: 'ent_stu', name: 'Student', x: 760, y: 250, attributes: [
-          { name: 'id', type: 'INT', key: true }, { name: 'name', type: 'VARCHAR(64)' }, { name: 'email', type: 'VARCHAR(255)' }, { name: 'birthDate', type: 'DATE' }
+          { name: 'email', type: 'VARCHAR(255)' }, { name: 'birthDate', type: 'DATE' }
         ] },
         { id: 'ent_course', name: 'Course', x: 560, y: 560, attributes: [
           { name: 'id', type: 'INT', key: true }, { name: 'title', type: 'VARCHAR(255)' }, { name: 'credits', type: 'INT' }
@@ -276,6 +278,7 @@
       hintCursor: null
     };
     let histTimer = null;
+    let schemaTimer = null;
     let dirty = false;
     let drag = null;
     let attrDrag = null;
@@ -293,7 +296,9 @@
           '    <button class="btn btn--sm" data-act="sample" title="载入示例：选课系统">示例</button>',
           '    <button class="btn btn--sm" data-act="save" title="保存到浏览器 (Ctrl+S)">保存</button>',
           '    <button class="btn btn--sm" data-act="open">打开</button>',
-          '    <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出</button>',
+          '    <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>',
+          '    <button class="btn btn--sm" data-act="export-svg" title="导出为 .svg 矢量图">导出 SVG</button>',
+          '    <button class="btn btn--sm" data-act="export-png" title="导出为 .png 图片">导出 PNG</button>',
           '    <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>',
       '      </div>',
       '    </details>',
@@ -397,6 +402,10 @@
       history.push();
       updateToolbar();
       saveDraft();
+    }
+    function commitChange() {
+      dirty = true;
+      pushNow();
     }
     function schedulePush() {
       dirty = true;
@@ -619,7 +628,7 @@
       return e.target.name + '.' + e.ref.name;
     }
 
-    /* 实体主键标签：外键参与时按用户规则显示为 PK / 复合键 */
+    /* 实体主键 / 外键标签：没有自有键时外键作为 PK；有自有键时分别展示 */
     function entityKeyHTML(ent) {
       const own = keyNamesOf(ent);
       const fkNames = fkEntries(ent).map(fkLabel);
@@ -629,9 +638,10 @@
           return '<div class="er-fk er-fk-pk" role="button" tabindex="0" data-keys="' + esc(JSON.stringify(fkNames)) + '" title="' + esc(cpkTitle(false, fkNames) + fkText) + '">' +
             '<span class="er-fk-k">PK</span><span class="er-fk-v">' + esc(clipLabel(fkText, 26)) + '</span></div>';
         }
-        const all = own.concat(fkNames);
-        return '<div class="er-cpk er-cpk-fk" role="button" tabindex="0" data-keys="' + esc(JSON.stringify(all)) + '" title="' + esc(cpkTitle(true, all) + all.join(' + ')) + '">' +
-          '<span class="er-cpk-k">复合键</span><span class="er-cpk-v">' + esc(keySummary(all)) + '</span></div>';
+        const fkText = fkNames.join(' · ');
+        return compoundKeyHTML(ent) +
+          '<div class="er-fk" role="button" tabindex="0" data-keys="' + esc(JSON.stringify(fkNames)) + '" title="' + esc('外键: ' + fkText) + '">' +
+          '<span class="er-fk-k">FK</span><span class="er-fk-v">' + esc(clipLabel(fkText, 24)) + '</span></div>';
       }
       return compoundKeyHTML(ent);
     }
@@ -695,18 +705,21 @@
       if (cpkPop && cpkPop.chip === chip) { hideCpkPop(true); return; }
       showCpkPop(chip);
     }
-    document.addEventListener('pointerdown', function (e) {
+    function onCpkPointerDown(e) {
       if (!cpkPop) return;
       if (e.target.closest('#cpkPop') || e.target.closest('.er-cpk, .er-fk')) return;
       hideCpkPop(true);
-    }, true);
-    document.addEventListener('keydown', function (e) {
+    }
+    function onCpkKeyDown(e) {
       if (e.key === 'Escape' && cpkPop) { e.preventDefault(); hideCpkPop(true); }
-    });
-    window.addEventListener('wheel', function (e) {
+    }
+    function onCpkWheel(e) {
       if (!cpkPop || e.target.closest('#cpkPop')) return;
       hideCpkPop(true);
-    }, { passive: true, capture: true });
+    }
+    document.addEventListener('pointerdown', onCpkPointerDown, true);
+    document.addEventListener('keydown', onCpkKeyDown);
+    window.addEventListener('wheel', onCpkWheel, { passive: true, capture: true });
     nodesEl.addEventListener('click', function (e) {
       const chip = e.target.closest('.er-cpk, .er-fk');
       if (!chip || !nodesEl.contains(chip) || state.linking) return;
@@ -779,7 +792,9 @@
           const target = getEntity(f.refEntityId);
           const ref = findAttrById(target, f.refAttrId);
           const rel = f.relId ? getRel(f.relId) : null;
-          return !!(target && ref && ref.key && rel);
+          const hasSelf = rel && rel.participants.some(function (p) { return p.entityId === ent.id; });
+          const hasTarget = rel && target && rel.participants.some(function (p) { return p.entityId === target.id; });
+          return !!(target && ref && ref.key && rel && hasSelf && hasTarget);
         });
       });
     }
@@ -892,6 +907,12 @@
     /* 属性小球排布：按槽位确定位置（同一结构永远得到同一位置，不会跳动），
        名字需要的空间不足时整体放大环半径 */
     let attrLayoutCache = {};
+    function attrHalfSize(el) {
+      if (!el) return { hw: 9, hh: 9 };
+      if (el.getAttribute('data-owner-kind') === 'attr') return { hw: 6, hh: 6 };
+      if (el.classList && el.classList.contains('is-composite')) return { hw: 17, hh: 9 };
+      return { hw: 9, hh: 9 };
+    }
     /* 属性小球手动拖拽时记录「所属元素的中心」作为锚点；元素移动时小球跟着平移 */
     function ownerCentre(kind, id) {
       const num = function (m, i) { return m ? parseFloat(m[i]) : 0; };
@@ -899,17 +920,17 @@
         const el = attrNodesEl.querySelector('[data-attr-node][data-attr-id="' + id + '"]');
         if (!el) return { x: 0, y: 0 };
         const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(el.style.transform || '');
-        const half = el.getAttribute('data-owner-kind') === 'attr' ? 13 : 17;
-        return { x: num(m, 1) + half, y: num(m, 2) + half };
+        const hs = attrHalfSize(el);
+        return { x: num(m, 1) + hs.hw, y: num(m, 2) + hs.hh };
       }
       const el = elFor(id);
       if (!el) return { x: 0, y: 0 };
       const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(el.style.transform || '');
       return { x: num(m, 1) + el.offsetWidth / 2, y: num(m, 2) + el.offsetHeight / 2 };
     }
-    function layoutAttrs() {
+    function layoutAttrs(preGeo) {
       const pos = {};
-      const geo = computeGeo();
+      const geo = preGeo || computeGeo();
       const els = Array.prototype.slice.call(attrNodesEl.querySelectorAll('[data-attr-node]'));
       if (!els.length) return pos;
       const groups = {};
@@ -1036,7 +1057,7 @@
       l.setAttribute('class', 'e-line ' + (cls || ''));
       return l;
     }
-    function addCardLabel(x, y, text, total, relId, pid) {
+    function addCardLabel(x, y, text, total, relId, pid, role) {
       const d = document.createElement('button');
       d.type = 'button';
       d.className = 'er-edge-label er-card' + (total ? ' total' : '');
@@ -1046,16 +1067,15 @@
       d.setAttribute('data-rel-id', relId);
       d.setAttribute('data-pid', pid);
       d.title = '点击修改基数';
-      d.innerHTML = '<span class="card' + (total ? ' total' : '') + '">' + esc(text) + '</span>';
+      d.innerHTML = '<span class="card' + (total ? ' total' : '') + '">' + esc(text) + '</span>' +
+        (role ? '<span class="role">' + esc(role) + '</span>' : '');
       overlayEl.appendChild(d);
     }
-    function drawEdges() {
-      const pos = layoutAttrs();
-      const geo = computeGeo();
+    function drawEdges(preGeo) {
+      const geo = preGeo || computeGeo();
+      const pos = layoutAttrs(geo);
       edgesEl.innerHTML = '';
       overlayEl.innerHTML = '';
-      // m14252: remember drawn line segments so later links can avoid crossing them.
-      const routeSegs = [];
       function attrLink(parentShape, attrId, cls) {
         const ap = pos[attrId];
         if (!ap || !parentShape) return;
@@ -1131,110 +1151,63 @@
         dot.setAttribute('class', 'e-keydot');
         edgesEl.appendChild(dot);
       }
-            state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
+      state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
       state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
-      /* 连线遇到其它元素时改用弧线绕开 */
-      const entSet = {}, relSet = {};
-      state.model.entities.forEach(function (e) { entSet[e.id] = 1; });
-      state.model.relationships.forEach(function (r) { relSet[r.id] = 1; });
-      function segHitsBoxes(x1, y1, x2, y2, skip) {
-        const ids = Object.keys(geo);
-        for (let i = 0; i < ids.length; i++) {
-          const id = ids[i];
-          if (skip.indexOf(id) >= 0) continue;
-          const g = geo[id];
-          if (!g) continue;
-          const isEnt = !!entSet[id], isRel = !!relSet[id];
-          if (!isEnt && !isRel) continue;
-          const hw = isEnt ? g.w / 2 + 10 : 86;
-          const hh = isEnt ? g.h / 2 + 8 : 52;
-          for (let k = 2; k <= 18; k++) {
-            const t = k / 20;
-            const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t;
-            if (Math.abs(px - g.x) < hw && Math.abs(py - g.y) < hh) return true;
+      function svgCurve(x1, y1, cx, cy, x2, y2, cls) {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + cx.toFixed(1) + ',' + cy.toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1));
+        p.setAttribute('class', 'e-line ' + (cls || ''));
+        p.setAttribute('fill', 'none');
+        return p;
+      }
+      function drawRelationLink(pa, pb, double, curveOffset) {
+        const dx = pb.x - pa.x, dy = pb.y - pa.y;
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = -dy / len, ny = dx / len;
+        if (!curveOffset) {
+          if (!double) {
+            edgesEl.appendChild(svgLine(pa.x, pa.y, pb.x, pb.y, ''));
+          } else {
+            const off = 2.2;
+            edgesEl.appendChild(svgLine(pa.x + nx * off, pa.y + ny * off, pb.x + nx * off, pb.y + ny * off, 'total'));
+            edgesEl.appendChild(svgLine(pa.x - nx * off, pa.y - ny * off, pb.x - nx * off, pb.y - ny * off, 'total'));
           }
+          const t = 0.58;
+          const mx = pa.x + dx * t, my = pa.y + dy * t;
+          return { x: mx + nx * 13, y: my + ny * 13 };
         }
-        return false;
-      }
-      function segHitScore(x1, y1, x2, y2, skip) {
-        let n = 0;
-        const ids = Object.keys(geo);
-        for (let i = 0; i < ids.length; i++) {
-          const id = ids[i];
-          if (skip.indexOf(id) >= 0) continue;
-          const g = geo[id];
-          if (!g) continue;
-          const isEnt = !!entSet[id], isRel = !!relSet[id];
-          if (!isEnt && !isRel) continue;
-          const hw = isEnt ? g.w / 2 + 10 : 86;
-          const hh = isEnt ? g.h / 2 + 8 : 52;
-          for (let k = 2; k <= 18; k++) {
-            const t = k / 20;
-            const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t;
-            if (Math.abs(px - g.x) < hw && Math.abs(py - g.y) < hh) { n++; break; }
-          }
+        const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
+        const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
+        if (!double) {
+          edgesEl.appendChild(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, ''));
+        } else {
+          const off = 2.2;
+          edgesEl.appendChild(svgCurve(pa.x + nx * off, pa.y + ny * off, cx + nx * off, cy + ny * off, pb.x + nx * off, pb.y + ny * off, 'total'));
+          edgesEl.appendChild(svgCurve(pa.x - nx * off, pa.y - ny * off, cx - nx * off, cy - ny * off, pb.x - nx * off, pb.y - ny * off, 'total'));
         }
-        return n;
-      }
-      function segmentCrossRaw(ax, ay, bx, by, cx, cy, dx, dy) {
-        const rx = bx - ax, ry = by - ay, sx = dx - cx, sy = dy - cy;
-        const den = rx * sy - ry * sx;
-        if (Math.abs(den) < 1e-9) return false;
-        const t = ((cx - ax) * sy - (cy - ay) * sx) / den;
-        const u = ((cx - ax) * ry - (cy - ay) * rx) / den;
-        return t > 0.03 && t < 0.97 && u > 0.03 && u < 0.97;
-      }
-      function crossSegScore(x1, y1, x2, y2, relId, entId) {
-        let n = 0;
-        for (let i = 0; i < routeSegs.length; i++) {
-          const seg = routeSegs[i];
-          if (relId && seg.rel === relId) continue;
-          if (entId && seg.eid === entId) continue;
-          if (segmentCrossRaw(x1, y1, x2, y2, seg.a.x, seg.a.y, seg.b.x, seg.b.y)) n++;
-        }
-        return n;
-      }
-      function rememberSegs(pts, relId, entId) {
-        for (let i = 0; i < pts.length - 1; i++) routeSegs.push({ a: pts[i], b: pts[i + 1], rel: relId || null, eid: entId || null });
-      }
-      function scoreSeg(x1, y1, x2, y2, skip, relId, entId) {
-        return segHitScore(x1, y1, x2, y2, skip) * 100 + crossSegScore(x1, y1, x2, y2, relId, entId) * 100;
-      }
-      function quadPoints(pa, pb, c) {
-        const pts = [];
-        for (let i = 0; i <= 10; i++) {
-          const t = i / 10, mt = 1 - t;
-          pts.push({ x: mt * mt * pa.x + 2 * mt * t * c.x + t * t * pb.x, y: mt * mt * pa.y + 2 * mt * t * c.y + t * t * pb.y });
-        }
-        return pts;
-      }
-      function drawPolyline(pts, cls) {
-        if (pts.length <= 2) { edgesEl.appendChild(svgLine(pts[0].x, pts[0].y, pts[1].x, pts[1].y, cls)); return; }
-        const d = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-        d.setAttribute('d', 'M' + pts[0].x + ',' + pts[0].y + pts.slice(1).map(function (pt) { return ' L' + pt.x + ',' + pt.y; }).join(''));
-        d.setAttribute('class', 'e-line route ' + cls);
-        d.setAttribute('fill', 'none');
-        edgesEl.appendChild(d);
-      }
-      function drawRelationLink(pa, pb, relId, entId, double) {
-        // m14441: every participation is a single straight line, min=1 included.
-        edgesEl.appendChild(svgLine(pa.x, pa.y, pb.x, pb.y, ''));
+        const t = 0.5, mt = 0.5;
+        const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
+        const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
+        const sign = curveOffset >= 0 ? 1 : -1;
+        return { x: qx + nx * sign * 14, y: qy + ny * sign * 14 };
       }
       state.model.relationships.forEach(function (rel) {
         const a = geo[rel.id];
         if (!a) return;
+        const counts = {};
+        rel.participants.forEach(function (p) { counts[p.entityId] = (counts[p.entityId] || 0) + 1; });
+        const seen = {};
         rel.participants.forEach(function (p) {
           const b = geo[p.entityId];
           if (!b) return;
+          const totalOcc = counts[p.entityId] || 1;
+          const idxOcc = seen[p.entityId] || 0;
+          seen[p.entityId] = idxOcc + 1;
+          const curveOffset = totalOcc > 1 ? (idxOcc - (totalOcc - 1) / 2) * 56 : 0;
           const pa = edgePoint(a, b, a);
           const pb = edgePoint(b, a, b);
-          drawRelationLink(pa, pb, rel.id, p.entityId, p.min >= 1);
-          // 标签放在连线中点并向垂线方向偏一点，避免压在实体边框上
-          const t = 0.58;
-          const mx = pa.x + (pb.x - pa.x) * t, my = pa.y + (pb.y - pa.y) * t;
-          const lx = mx - pa.uy * 13;
-          const ly = my + pa.ux * 13;
-          addCardLabel(lx, ly, '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id);
+          const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset);
+          addCardLabel(lbl.x, lbl.y, '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
         });
       });
       state.model.isas.forEach(function (isa) {
@@ -1370,12 +1343,20 @@
       }
       if (!a) return '';
       const back = '<div class="insp-actions" style="margin-bottom:10px"><button class="btn btn--sm" data-act="attr-close">← 返回属性列表</button></div>';
+      const typeOptions = function (cur) {
+        const val = cur || 'AUTO';
+        return TYPES.map(function (tp) {
+          const lbl = tp === 'AUTO' ? 'AUTO（自动推断）' : tp;
+          return '<option value="' + esc(tp) + '"' + (tp === val ? ' selected' : '') + '>' + esc(lbl) + '</option>';
+        }).join('');
+      };
       if (child) {
         const otherKey = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
         return '<div class="insp-section">' +
           '<div class="insp-title">子属性 <span class="badge">' + (child.key ? '复合主键成员' : '普通') + '</span></div>' +
           back +
           '<label class="field"><span>名称</span><input type="text" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'name' }) + ' value="' + esc(child.name) + '"></label>' +
+          '<label class="field"><span>类型</span><select ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'type' }) + '>' + typeOptions(child.type) + '</select></label>' +
           '<div class="hint">属于属性「' + esc(a.name) + '」 · 实体 ' + esc(owner.name) + '</div>' +
           '<label class="check"><input type="checkbox" ' + b({ t: 'child', owner: ownerKind, ownerId: ownerId, attrId: a.id, childId: child.id, f: 'key' }) + (child.key ? ' checked' : '') + (otherKey ? '' : ' disabled') + '> 作为复合主键的一部分</label>' +
           '<div class="hint">' + (otherKey ? '和其它主键属性一起组成复合键。' : '先在实体里设置一个主键属性，子属性才能加入复合键。') + '</div>' +
@@ -1384,6 +1365,7 @@
       }
       const comp = !!(a.children && a.children.length);
       const ownerLabel = ownerKind === 'entity' ? '实体 ' + owner.name : '关系 ' + owner.name;
+      const cardVal = a.nocard ? 'none' : (a.multi ? (a.min === 1 ? 'multi1' : 'multi0') : 'opt');
       let rows = '';
       if (comp) {
         const otherKey = owner.attributes.some(function (x) { return x.key && x.id !== a.id; });
@@ -1400,11 +1382,13 @@
         '<div class="insp-title">属性 <span class="badge">' + esc(a.name) + '</span></div>' +
         back +
         '<label class="field"><span>名称</span><input type="text" ' + b({ t: 'attr', owner: ownerKind, ownerId: ownerId, attrId: a.id, f: 'name' }) + ' value="' + esc(a.name) + '"></label>' +
+        (comp ? '' : '<label class="field"><span>类型</span><select ' + b({ t: 'attr', owner: ownerKind, ownerId: ownerId, attrId: a.id, f: 'type' }) + '>' + typeOptions(a.type) + '</select></label>') +
         '<div class="hint" style="margin-bottom:8px">属于 ' + esc(ownerLabel) + '</div>' +
         '<label class="field"><span>基数 Cardinality</span><select data-act="attr-card" data-owner="' + ownerKind + '" data-owner-id="' + ownerId + '" data-attr-id="' + a.id + '">' +
-        '<option value="1"' + ((!a.nocard && !a.multi) ? ' selected' : '') + '>1 — 单值属性</option>' +
-        '<option value="N"' + (!a.nocard && a.multi ? ' selected' : '') + '>N — 多值属性</option>' +
-        '<option value="none"' + (a.nocard ? ' selected' : '') + '>普通属性（不显示基数）</option>' +
+        '<option value="none"' + (cardVal === 'none' ? ' selected' : '') + '>普通必填 (1,1)</option>' +
+        '<option value="opt"' + (cardVal === 'opt' ? ' selected' : '') + '>可选单值 (0,1)</option>' +
+        '<option value="multi0"' + (cardVal === 'multi0' ? ' selected' : '') + '>多值可选 (0,N)</option>' +
+        '<option value="multi1"' + (cardVal === 'multi1' ? ' selected' : '') + '>多值必填 (1,N)</option>' +
         '</select></label>' +
         (comp
           ? '<div class="hint">有子属性的属性不能作主键；主键可由子属性组成。</div>'
@@ -1469,35 +1453,36 @@
       if (from.id === id) { ui.toast('不能链接到自身', 'err'); return; }
       if (state.linking === 'isa') {
         if (from.ntype !== 'entity' || ntype !== 'entity') { ui.toast('ISA 链接需要两个实体', 'err'); return; }
-        const child = getEntity(from.id), parent = getEntity(id);
+        const parent = getEntity(from.id), child = getEntity(id);
         if (!parent || !child) return;
         const childHas = state.model.isas.find(function (i) { return i.childIds.indexOf(child.id) >= 0; });
         if (childHas) { ui.toast('已有父实体：ISA 不允许继承多个实体', 'err'); return; }
         if (isaWouldCycle(child.id, parent.id)) { ui.toast('不能形成循环继承（实体不能成为自己后代的子实体）', 'err'); return; }
         let isa = state.model.isas.find(function (i) { return i.parentId === parent.id; });
         if (!isa) {
-          isa = { id: uid('isa'), type: 'isa', name: 'ISA', x: (parent.x + child.x) / 2, y: (parent.y + child.y) / 2 - 40, parentId: parent.id, childIds: [] };
+          isa = { id: uid('isa'), type: 'isa', name: 'ISA', x: (parent.x + child.x) / 2, y: (parent.y + child.y) / 2 - 40, parentId: parent.id, childIds: [], totality: 't', exclusivity: 'e' };
           state.model.isas.push(isa);
         }
         isa.childIds.push(child.id);
         cancelLink();
-        dirty = true;
-        pushNow();
+        commitChange();
         select('entity', parent.id, null);
         ui.toast(parent.name + ' ⇢ ' + child.name + '：ISA 链接已创建');
       } else if (state.linking === 'part') {
         if (from.ntype !== 'relationship' || ntype !== 'entity') { ui.toast('关系链接需要选择实体', 'err'); return; }
         const rel = getRel(from.id), ent = getEntity(id);
         if (!rel || !ent) return;
-        if (rel.participants.some(function (p) { return p.entityId === ent.id; })) {
-          ui.toast(ent.name + ' 已经是该关系的参与端', 'err'); return;
+        const occ = rel.participants.filter(function (p) { return p.entityId === ent.id; }).length;
+        if (occ >= 2) {
+          ui.toast(ent.name + ' 已在该关系中连接了两次', 'err'); return;
         }
         rel.participants.push({ id: uid('part'), entityId: ent.id, min: 0, max: 'N', role: '' });
         cancelLink();
-        dirty = true;
-        pushNow();
+        commitChange();
         select('relationship', rel.id, null);
-        ui.toast(rel.name + ' ⇤ ' + ent.name + '：参与端已添加（默认 (0,N)，可在右侧改基数）');
+        ui.toast(occ === 1
+          ? '已添加自反参与端，建议在右侧设置角色名'
+          : (rel.name + ' ⇤ ' + ent.name + '：参与端已添加（默认 (0,N)，可在右侧改基数）'));
       }
     }
 
@@ -1587,7 +1572,9 @@
               '<label>最大基数<select ' + b({ t: 'part', relId: rel.id, pid: p.id, f: 'max' }) + '>' +
               '<option value="1"' + (p.max === '1' ? ' selected' : '') + '>1</option>' +
               '<option value="N"' + (p.max === 'N' ? ' selected' : '') + '>N</option></select></label>' +
-              '</div></div>';
+              '</div>' +
+              '<label class="participant-role"><span>角色名</span><input type="text" ' + b({ t: 'part', relId: rel.id, pid: p.id, f: 'role' }) + ' value="' + esc(p.role || '') + '" placeholder="可选，自反关系建议填写"></label>' +
+              '</div>';
           }).join('') : '<div class="hint">还没有参与实体。</div>') +
           '</div>' +
           '<div class="insp-actions" style="margin-top:8px">' +
@@ -1713,7 +1700,15 @@
         return;
       }
       html += '<div class="insp-section"><div class="insp-title">逻辑关系模式 <span class="hint">' + state.schema.tables.length + '</span></div>';
+      html += '<div class="schema-actions">' +
+        '<button type="button" class="btn btn--sm" data-act="copy-schema">复制模式</button>' +
+        '<button type="button" class="btn btn--sm" data-act="export-sql">导出 SQL</button>' +
+        '<button type="button" class="btn btn--sm btn--primary" data-act="send-translater">去 translatER 练习</button>' +
+        '</div>';
       html += state.schema.tables.map(function (t) {
+        const uqRows = (t.uniqueGroups || []).map(function (grp) {
+          return '<div class="schema-uniq-row">UNIQUE (' + esc(grp.join(', ')) + ')</div>';
+        }).join('');
         return '<div class="schema-table">' +
           '<div class="schema-table-head">' + esc(t.name) + '<span class="src">' + esc(t.sourceLabel || '') + '</span></div>' +
           t.columns.map(function (c) {
@@ -1727,9 +1722,16 @@
               '<span class="badges">' + badges.join('') + '</span>' +
               '<span class="ct">' + esc(c.type) + '</span></div>';
           }).join('') +
+          uqRows +
           '</div>';
       }).join('');
       html += '</div>';
+      if (state.schema.warnings && state.schema.warnings.length) {
+        html += '<div class="insp-section schema-warnings"><div class="insp-title">重构警告 <span class="hint">' + state.schema.warnings.length + '</span></div>' +
+          '<div class="check-list">' + state.schema.warnings.map(function (w) {
+            return '<div class="check-item warn"><span class="cdot"></span><span class="cmsg">' + esc(w) + '</span></div>';
+          }).join('') + '</div></div>';
+      }
       if (state.schema.notes.length) {
         html += '<div class="insp-section"><div class="insp-title">重构步骤</div><div class="schema-notes">' +
           state.schema.notes.map(function (n, i) {
@@ -1866,9 +1868,11 @@
         ['p,e', '部分参与 · 排他（p, e）'],
         ['p,o', '部分参与 · 重叠（p, o）']
       ];
-      edgeMenuEl.innerHTML = '<div class="edge-menu-head">泛化类别 <b>(' + isa.totality + ',' + isa.exclusivity + ')</b></div>' +
+      const tot = isa.totality || 't';
+      const exc = isa.exclusivity || 'e';
+      edgeMenuEl.innerHTML = '<div class="edge-menu-head">泛化类别 <b>(' + tot + ',' + exc + ')</b></div>' +
         opts.map(function (o) {
-          const on = isa.totality === o[0][0] && isa.exclusivity === o[0][2];
+          const on = tot === o[0][0] && exc === o[0][2];
           return '<button type="button" class="node-menu-item' + (on ? ' on' : '') + '" data-act="set-isa" data-v="' + o[0] + '" data-id="' + isaId + '">' + o[1] + '</button>';
         }).join('') +
         '<div class="edge-menu-foot"><button type="button" class="node-menu-item danger" data-act="del-isa" data-id="' + isaId + '">删除泛化</button></div>';
@@ -2016,9 +2020,29 @@
       ui.toast('ISA 上不能直接加属性，选中它下面的实体试试', 'warn');
     }
 
+    function pruneEmptyIsas() {
+      state.model.isas = state.model.isas.filter(function (i) {
+        return i.parentId && i.childIds && i.childIds.length > 0;
+      });
+    }
     function deleteSelected() {
       if (!state.selected) return;
       const sel = state.selected;
+      if (state.selectedAttr && (sel.ntype === 'entity' || sel.ntype === 'relationship')) {
+        const ownerKind = sel.ntype === 'entity' ? 'entity' : 'rel';
+        const owner = ownerKind === 'entity' ? getEntity(sel.id) : getRel(sel.id);
+        if (owner) {
+          const top = owner.attributes.find(function (a) { return a.id === state.selectedAttr; });
+          if (top) { delAttribute(ownerKind, sel.id, state.selectedAttr); return; }
+          for (let i = 0; i < owner.attributes.length; i += 1) {
+            const parentAttr = owner.attributes[i];
+            if ((parentAttr.children || []).some(function (c) { return c.id === state.selectedAttr; })) {
+              delChild(ownerKind, sel.id, parentAttr.id, state.selectedAttr);
+              return;
+            }
+          }
+        }
+      }
       delNode(sel.ntype, sel.id);
     }
     function delNode(ntype, id) {
@@ -2039,6 +2063,7 @@
           state.model.isas.forEach(function (i) {
             i.childIds = i.childIds.filter(function (c) { return c !== id; });
           });
+          pruneEmptyIsas();
           state.selected = null; state.selectedAttr = null;
           dirty = true;
           pushNow();
@@ -2172,7 +2197,11 @@
       const colW = [], rowH = [];
       levels.forEach(function (ids, d) {
         colW[d] = Math.max.apply(null, ids.map(function (id) { return byId[id].w; }).concat([140]));
-        rowH[d] = Math.max.apply(null, ids.map(function (id) { return byId[id].h; }).concat([64]));
+        const hasAttrs = ids.some(function (id) {
+          const ent = getEntity(id);
+          return ent && ent.attributes && ent.attributes.length > 0;
+        });
+        rowH[d] = Math.max.apply(null, ids.map(function (id) { return byId[id].h; }).concat([64])) + (hasAttrs ? 64 : 0);
       });
       const lefts = [], centersX = [];
       let cursor = 0;
@@ -2307,7 +2336,8 @@
       state.model.relationships.forEach(function (rel) {
         const c = relCenter[rel.id];
         if (!c) return;
-        minX = Math.min(minX, c.cx - 80);
+        const rw = (geo[rel.id] && geo[rel.id].w) || relWidth(clipLabel(rel.name, 14));
+        minX = Math.min(minX, c.cx - rw / 2);
         minY = Math.min(minY, c.cy - 46);
       });
       const sx = 140 - minX, sy = 140 - minY;
@@ -2319,7 +2349,8 @@
       state.model.relationships.forEach(function (rel) {
         const c = relCenter[rel.id];
         if (!c) { rel.x = Math.round(sx); rel.y = Math.round(sy); return; }
-        rel.x = Math.round(c.cx + sx - 80);
+        const rw = (geo[rel.id] && geo[rel.id].w) || relWidth(clipLabel(rel.name, 14));
+        rel.x = Math.round(c.cx + sx - rw / 2);
         rel.y = Math.round(c.cy + sy - 46);
       });
 
@@ -2378,17 +2409,302 @@
         });
       });
     }
+    function fileBaseName() {
+      return (state.model.name || 'er-model').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-');
+    }
     function exportJson() {
-      const name = (state.model.name || 'er-model').replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-');
-      io.download(name + '.json', JSON.stringify(state.model, null, 2), 'application/json');
+      io.download(fileBaseName() + '.json', JSON.stringify(state.model, null, 2), 'application/json');
       ui.toast('已导出 JSON', 'ok');
+    }
+    function schemaTextOf(schema) {
+      if (!schema || !schema.tables || !schema.tables.length) return '';
+      return schema.tables.map(function (t) {
+        const cols = t.columns.map(function (c) {
+          return c.name + (c.pk ? '(PK)' : '') + (c.fk ? '(FK)' : '');
+        });
+        return t.name + ' (' + cols.join(', ') + ')';
+      }).join('\n');
+    }
+    function schemaSqlOf(schema) {
+      if (!schema || !schema.tables || !schema.tables.length) return '';
+      const sqlIdent = function (s) { return String(s || '').replace(/[^A-Za-z0-9_\u4e00-\u9fff]+/g, '_'); };
+      return schema.tables.map(function (t) {
+        const tname = sqlIdent(t.name);
+        const pks = t.columns.filter(function (c) { return c.pk; });
+        const lines = [];
+        const fks = [];
+        t.columns.forEach(function (c) {
+          let col = '  ' + sqlIdent(c.name) + ' ' + (c.type || 'VARCHAR(255)');
+          if (c.pk && pks.length === 1) col += ' PRIMARY KEY';
+          if (c.nn && !(c.pk && pks.length === 1)) col += ' NOT NULL';
+          if (c.uniq) col += ' UNIQUE';
+          lines.push(col);
+          if (c.fk && c.fk.table && c.fk.column) {
+            fks.push('  FOREIGN KEY (' + sqlIdent(c.name) + ') REFERENCES ' + sqlIdent(c.fk.table) + ' (' + sqlIdent(c.fk.column) + ')');
+          }
+        });
+        if (pks.length > 1) {
+          lines.push('  PRIMARY KEY (' + pks.map(function (c) { return sqlIdent(c.name); }).join(', ') + ')');
+        }
+        (t.uniqueGroups || []).forEach(function (grp) {
+          if (grp && grp.length) {
+            lines.push('  UNIQUE (' + grp.map(sqlIdent).join(', ') + ')');
+          }
+        });
+        fks.forEach(function (fkLine) { lines.push(fkLine); });
+        return 'CREATE TABLE ' + tname + ' (\n' + lines.join(',\n') + '\n);';
+      }).join('\n\n');
+    }
+    function sendToTranslater() {
+      if (!state.model.entities.length && !state.model.relationships.length) {
+        ui.toast('先添加实体再转换', 'warn');
+        return;
+      }
+      if (DDB.draft) DDB.draft.save('er', { model: state.model, view: state.view });
+      const copyModel = util.clone(state.model);
+      window.DDB_TR_HANDOFF = copyModel;
+      window.dispatchEvent(new CustomEvent('ddb:translater-load', { detail: { model: copyModel } }));
+      location.hash = '#/tools/translater';
+    }
+    function buildStandaloneSvg() {
+      const geo = computeGeo();
+      const pos = layoutAttrs(geo);
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const expand = function (x1, y1, x2, y2) {
+        minX = Math.min(minX, x1); minY = Math.min(minY, y1);
+        maxX = Math.max(maxX, x2); maxY = Math.max(maxY, y2);
+      };
+      state.model.entities.forEach(function (ent) {
+        const g = geo[ent.id];
+        if (g) expand(ent.x, ent.y, ent.x + g.w, ent.y + g.h);
+      });
+      state.model.relationships.forEach(function (rel) {
+        const g = geo[rel.id];
+        if (g) expand(rel.x, rel.y, rel.x + g.w, rel.y + g.h);
+      });
+      Object.keys(pos).forEach(function (aid) {
+        const p = pos[aid];
+        expand(p.x - 84, p.y - 38, p.x + 84, p.y + 38);
+      });
+      Array.prototype.forEach.call(overlayEl.children, function (el) {
+        const lx = parseFloat(el.style.left), ly = parseFloat(el.style.top);
+        if (isFinite(lx) && isFinite(ly)) expand(lx - 36, ly - 20, lx + 36, ly + 20);
+      });
+      if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 480; maxY = 300; }
+      const pad = 48;
+      const vx = Math.round(minX - pad), vy = Math.round(minY - pad);
+      const vw = Math.max(320, Math.round(maxX - minX + pad * 2));
+      const vh = Math.max(200, Math.round(maxY - minY + pad * 2));
+      const parts = [];
+      parts.push('<svg xmlns="http://www.w3.org/2000/svg" width="' + vw + '" height="' + vh + '" viewBox="' + vx + ' ' + vy + ' ' + vw + ' ' + vh + '">');
+      parts.push('<style>' +
+        'text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;fill:#1a1c22;}' +
+        '.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}' +
+        '.e-line{stroke:#9aa8c9;stroke-width:1.6;fill:none;}' +
+        '.e-line.thick{stroke:#3c4356;stroke-width:2;}' +
+        '.e-line.total{stroke:#3c4356;stroke-width:1.6;}' +
+        '.e-line.attr{stroke:#8697bd;stroke-width:1.7;}' +
+        '.e-line.attr.child{stroke-dasharray:5 4;stroke:#93a3c4;stroke-width:1.6;}' +
+        '.e-line.keychain{stroke:#3b4a6b;stroke-width:2.2;stroke-linecap:round;}' +
+        '.e-keydot{fill:#1a1c22;}' +
+        '.e-isa-tri{fill:#ffffff;stroke:#3c4356;stroke-width:1.8;stroke-linejoin:round;}' +
+        '.ent-box{fill:#ffffff;stroke:#3c4356;stroke-width:2;}' +
+        '.ent-weak{fill:none;stroke:#3c4356;stroke-width:1.4;}' +
+        '.rel-dia{fill:#ffffff;stroke:#3c4356;stroke-width:2;stroke-linejoin:round;}' +
+        '.attr-ball{fill:#ffffff;stroke:#3c4356;stroke-width:1.7;}' +
+        '.attr-ball.key{fill:#1a1c22;stroke:#1a1c22;}' +
+        '.attr-ball.child{stroke-dasharray:3 2;stroke-width:1.4;}' +
+        '.attr-txt{font-size:11px;font-weight:500;}' +
+        '.attr-txt.key{font-weight:700;text-decoration:underline;}' +
+        '.attr-card{font-size:9.5px;fill:#6b7280;}' +
+        '.card-box{fill:#ffffff;stroke:#cdd6ea;stroke-width:1;}' +
+        '.card-box.total{fill:#1a1c22;stroke:#1a1c22;}' +
+        '.card-txt{font-size:10.5px;font-weight:600;fill:#3c4356;}' +
+        '.card-txt.total{fill:#ffffff;}' +
+        '.role-txt{font-size:9.5px;fill:#6b7280;}' +
+        '.isa-box{fill:#fbfcff;stroke:#d6deee;stroke-width:1;}' +
+        '.isa-txt{font-size:10.5px;font-weight:700;fill:#3c4356;}' +
+        '</style>');
+      parts.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#f7f5ef"/>');
+      parts.push('<g>' + edgesEl.innerHTML + '</g>');
+      state.model.entities.forEach(function (ent) {
+        const g = geo[ent.id];
+        if (!g) return;
+        const w = g.w, h = g.h, x = ent.x, y = ent.y;
+        parts.push('<g>');
+        parts.push('<rect class="ent-box" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="10" ry="10"/>');
+        if (ent.weak) {
+          parts.push('<rect class="ent-weak" x="' + (x + 4) + '" y="' + (y + 4) + '" width="' + Math.max(8, w - 8) + '" height="' + Math.max(8, h - 8) + '" rx="7" ry="7"/>');
+        }
+        const fks = fkEntries(ent).map(fkLabel);
+        const ownKeys = keyNamesOf(ent);
+        const hasSub = fks.length > 0 || ownKeys.length >= 2;
+        const titleY = hasSub ? (y + h / 2 - 7) : (y + h / 2 + 5);
+        parts.push('<text x="' + (x + w / 2) + '" y="' + titleY + '" text-anchor="middle" font-size="13.5" font-weight="700">' + esc(clipLabel(ent.name, 14)) + '</text>');
+        if (hasSub) {
+          const sub = fks.length ? ((ownKeys.length ? 'FK: ' : 'PK: ') + fks.join(' · ')) : ('PK: ' + keySummary(ownKeys));
+          parts.push('<text class="mono" x="' + (x + w / 2) + '" y="' + (y + h / 2 + 13) + '" text-anchor="middle" font-size="10" fill="#525a6b">' + esc(clipLabel(sub, 24)) + '</text>');
+        }
+        parts.push('</g>');
+      });
+      state.model.relationships.forEach(function (rel) {
+        const g = geo[rel.id];
+        if (!g) return;
+        const w = g.w, h = g.h, x = rel.x, y = rel.y;
+        const pts = [
+          (x + w / 2) + ',' + (y + 6),
+          (x + w - 6) + ',' + (y + h / 2),
+          (x + w / 2) + ',' + (y + h - 6),
+          (x + 6) + ',' + (y + h / 2)
+        ].join(' ');
+        parts.push('<g>');
+        parts.push('<polygon class="rel-dia" points="' + pts + '"/>');
+        parts.push('<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 4) + '" text-anchor="middle" font-size="12.5" font-weight="600">' + esc(clipLabel(rel.name, 14)) + '</text>');
+        parts.push('</g>');
+      });
+      function drawSvgAttr(a, ownerKind, rootKind, rootId, ownerEnt) {
+        const p = pos[a.id];
+        if (!p) return;
+        const isWeak = ownerEnt && ownerEnt.weak;
+        const keyCount = ownerKeyStats(rootKind, rootId).total;
+        const singleKey = a.key && keyCount === 1;
+        const whiteKey = a.key && keyCount > 1;
+        const r = ownerKind === 'attr' ? 6 : 9;
+        const cls = ['attr-ball'];
+        if (singleKey) cls.push('key');
+        if (ownerKind === 'attr') cls.push('child');
+        parts.push('<g>');
+        if (p.comp) {
+          parts.push('<rect class="' + cls.join(' ') + '" x="' + (p.x - 17) + '" y="' + (p.y - 9) + '" width="34" height="18" rx="9" ry="9"/>');
+        } else {
+          parts.push('<circle class="' + cls.join(' ') + '" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r + '"/>');
+          if (a.multi) {
+            parts.push('<circle fill="none" stroke="' + (singleKey ? '#ffffff' : '#3c4356') + '" stroke-width="1.2" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + Math.max(3, r - 3) + '"/>');
+          }
+        }
+        const dir = (p.el && p.el.getAttribute('data-dir')) || 'up';
+        const card = a.nocard ? '' : (' (' + (a.multi ? String(a.min || 0) + ',N' : '0,1') + ')');
+        const label = esc(a.name) + (card ? '<tspan class="attr-card">' + esc(card) + '</tspan>' : '');
+        const txtCls = 'attr-txt' + (a.key ? ' key' : '');
+        let tx = p.x, ty = p.y - r - 5, anchor = 'middle';
+        if (dir === 'down') { ty = p.y + r + 13; }
+        else if (dir === 'left') { tx = p.x - (p.comp ? 21 : r + 5); ty = p.y + 4; anchor = 'end'; }
+        else if (dir === 'right') { tx = p.x + (p.comp ? 21 : r + 5); ty = p.y + 4; anchor = 'start'; }
+        else { ty = p.y - (p.comp ? 13 : r + 5); }
+        parts.push('<text class="' + txtCls + '" x="' + tx.toFixed(1) + '" y="' + ty.toFixed(1) + '" text-anchor="' + anchor + '"' +
+          (singleKey && isWeak ? ' text-decoration="underline"' : '') + (whiteKey ? ' font-weight="700"' : '') + '>' + label + '</text>');
+        parts.push('</g>');
+      }
+      state.model.entities.forEach(function (ent) {
+        ent.attributes.forEach(function (a) {
+          drawSvgAttr(a, 'entity', 'entity', ent.id, ent);
+          (a.children || []).forEach(function (c) { drawSvgAttr(c, 'attr', 'entity', ent.id, ent); });
+        });
+      });
+      state.model.relationships.forEach(function (rel) {
+        rel.attributes.forEach(function (a) {
+          drawSvgAttr(a, 'rel', 'relationship', rel.id, null);
+          (a.children || []).forEach(function (c) { drawSvgAttr(c, 'attr', 'relationship', rel.id, null); });
+        });
+      });
+      Array.prototype.forEach.call(overlayEl.children, function (el) {
+        const lx = parseFloat(el.style.left), ly = parseFloat(el.style.top);
+        if (!isFinite(lx) || !isFinite(ly)) return;
+        if (el.classList.contains('isa-label')) {
+          const txt = el.textContent.trim();
+          const bw = Math.max(38, txt.length * 7.5 + 12);
+          parts.push('<g><rect class="isa-box" x="' + (lx - bw / 2) + '" y="' + (ly - 10) + '" width="' + bw + '" height="20" rx="6" ry="6"/>' +
+            '<text class="isa-txt mono" x="' + lx + '" y="' + (ly + 3.5) + '" text-anchor="middle">' + esc(txt) + '</text></g>');
+          return;
+        }
+        const cardEl = el.querySelector('.card');
+        const roleEl = el.querySelector('.role');
+        const txt = cardEl ? cardEl.textContent.trim() : '';
+        const role = roleEl ? roleEl.textContent.trim() : '';
+        const isTotal = el.classList.contains('total');
+        const bw = Math.max(34, txt.length * 7 + 10);
+        parts.push('<g><rect class="card-box' + (isTotal ? ' total' : '') + '" x="' + (lx - bw / 2) + '" y="' + (ly - 9) + '" width="' + bw + '" height="18" rx="5" ry="5"/>' +
+          '<text class="card-txt mono' + (isTotal ? ' total' : '') + '" x="' + lx + '" y="' + (ly + 3.5) + '" text-anchor="middle">' + esc(txt) + '</text>' +
+          (role ? '<text class="role-txt" x="' + lx + '" y="' + (ly + 19) + '" text-anchor="middle">' + esc(role) + '</text>' : '') +
+          '</g>');
+      });
+      parts.push('</svg>');
+      return { svg: parts.join('\n'), width: vw, height: vh };
+    }
+    function exportSvg() {
+      if (!allNodes().length) { ui.toast('模型还是空的', 'warn'); return; }
+      const out = buildStandaloneSvg();
+      io.download(fileBaseName() + '.svg', out.svg, 'image/svg+xml');
+      ui.toast('已导出 SVG', 'ok');
+    }
+    function exportPng() {
+      if (!allNodes().length) { ui.toast('模型还是空的', 'warn'); return; }
+      const out = buildStandaloneSvg();
+      const svgBlob = new Blob([out.svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = function () {
+        const scale = Math.min(2, Math.max(1, 3200 / Math.max(out.width, out.height)));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(out.width * scale);
+        canvas.height = Math.round(out.height * scale);
+        const ctx2 = canvas.getContext('2d');
+        ctx2.fillStyle = '#f7f5ef';
+        ctx2.fillRect(0, 0, canvas.width, canvas.height);
+        ctx2.scale(scale, scale);
+        ctx2.drawImage(img, 0, 0);
+        URL.revokeObjectURL(url);
+        canvas.toBlob(function (pngBlob) {
+          if (!pngBlob) { ui.toast('导出 PNG 失败', 'err'); return; }
+          const filename = fileBaseName() + '.png';
+          const fallback = function () {
+            const pu = URL.createObjectURL(pngBlob);
+            const a = document.createElement('a');
+            a.href = pu; a.download = filename;
+            document.body.appendChild(a); a.click();
+            setTimeout(function () { URL.revokeObjectURL(pu); a.remove(); }, 300);
+          };
+          if (window.showSaveFilePicker) {
+            window.showSaveFilePicker({
+              suggestedName: filename,
+              types: [{ description: 'PNG image', accept: { 'image/png': ['.png'] } }]
+            }).then(function (h) {
+              return h.createWritable().then(function (w) { return w.write(pngBlob).then(function () { return w.close(); }); });
+            }).catch(function (err) {
+              if (!err || err.name !== 'AbortError') fallback();
+            });
+          } else {
+            fallback();
+          }
+          ui.toast('已导出 PNG', 'ok');
+        }, 'image/png');
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        ui.toast('导出 PNG 失败', 'err');
+      };
+      img.src = url;
     }
     function importJson() {
       io.pickFile('.json,.er,application/json').then(function (f) {
         if (!f) return;
+        let adapted;
         try {
-          var raw = JSON.parse(f.text);
-          state.model = normalize(adaptModel(raw));
+          const raw = JSON.parse(f.text);
+          adapted = adaptModel(raw);
+        } catch (e) {
+          ui.toast('导入失败：不是有效的 JSON', 'err');
+          return;
+        }
+        const looksEr = adapted && typeof adapted === 'object' &&
+          !Array.isArray(adapted.collections) && !adapted.root &&
+          (Array.isArray(adapted.entities) || Array.isArray(adapted.relationships));
+        if (!looksEr) {
+          ui.toast('导入失败：这不是有效的 ER 模型文件', 'err');
+          return;
+        }
+        const applyImport = function () {
+          state.model = normalize(adapted);
           if (/^Imported/.test(String(state.model.name))) {
             state.model.name = f.name.replace(/\.(json|er)$/i, '');
           }
@@ -2397,8 +2713,13 @@
           refresh();
           setTimeout(fitView, 30);
           ui.toast('已导入：' + f.name, 'ok');
-        } catch (e) {
-          ui.toast('导入失败：不是有效的 JSON', 'err');
+        };
+        if (allNodes().length) {
+          ui.confirm({ title: '导入模型', message: '导入新模型会替换当前画布内容。确定继续？', okLabel: '导入', danger: true }).then(function (ok) {
+            if (ok) applyImport();
+          });
+        } else {
+          applyImport();
         }
       });
     }
@@ -2447,9 +2768,9 @@
         const a = findAttrModel(attrId);
         if (!a) return;
         const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(attrEl.style.transform || '');
-        const half = attrEl.getAttribute('data-owner-kind') === 'attr' ? 13 : 17;
-        const cx = m ? parseFloat(m[1]) + half : 0;
-        const cy = m ? parseFloat(m[2]) + half : 0;
+        const hs = attrHalfSize(attrEl);
+        const cx = m ? parseFloat(m[1]) + hs.hw : 0;
+        const cy = m ? parseFloat(m[2]) + hs.hh : 0;
         const ownKind = attrEl.getAttribute('data-owner-kind');
         const ownId = attrEl.getAttribute('data-owner-id');
         const anchor = ownerCentre(ownKind, ownId);
@@ -2457,6 +2778,7 @@
         attrDrag = {
           el: attrEl, attrId: attrId, sx: e.clientX, sy: e.clientY,
           ox: cx, oy: cy, ax: anchor.x, ay: anchor.y, moved: false,
+          hw: hs.hw, hh: hs.hh,
           nk: attrEl.dataset.nk, nid: attrEl.dataset.nid
         };
         return;
@@ -2485,9 +2807,11 @@
         if (!a) return;
         const cx = Math.round(attrDrag.ox + dx), cy = Math.round(attrDrag.oy + dy);
         a.x = cx; a.y = cy; a.ox = attrDrag.ax; a.oy = attrDrag.ay;
-        const half = attrDrag.el.getAttribute('data-owner-kind') === 'attr' ? 13 : 17;
-        attrDrag.el.style.transform = 'translate(' + (cx - half) + 'px,' + (cy - half) + 'px)';
-        drawEdges();
+        attrDrag.el.style.transform = 'translate(' + (cx - attrDrag.hw) + 'px,' + (cy - attrDrag.hh) + 'px)';
+        if (!pendingFrame) {
+          pendingFrame = true;
+          requestAnimationFrame(function () { pendingFrame = false; drawEdges(); });
+        }
         return;
       }
       if (drag) {
@@ -2501,7 +2825,7 @@
         drag.el.style.transform = 'translate(' + n.x + 'px,' + n.y + 'px)';
         if (!pendingFrame) {
           pendingFrame = true;
-          requestAnimationFrame(function () { pendingFrame = false; layoutAttrs(); drawEdges(); });
+          requestAnimationFrame(function () { pendingFrame = false; drawEdges(); });
         }
         return;
       }
@@ -2516,9 +2840,8 @@
       if (attrDrag) {
         const d = attrDrag;
         attrDrag = null;
-        dirty = true;
         select(d.nk, d.nid, d.attrId);
-        if (d.moved) pushNow();
+        if (d.moved) { dirty = true; pushNow(); }
         drawEdges();
       }
       if (drag) {
@@ -2559,9 +2882,15 @@
       sel.removeAllRanges();
       sel.addRange(r);
       let finished = false;
+      const onRenameKey = function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); span.blur(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
+        ev.stopPropagation();
+      };
       const finish = function (commit) {
         if (finished) return;
         finished = true;
+        span.removeEventListener('keydown', onRenameKey);
         span.removeAttribute('contenteditable');
         const v = span.textContent.trim();
         if (commit && v && v !== old) {
@@ -2573,11 +2902,7 @@
           span.textContent = old;
         }
       };
-      span.addEventListener('keydown', function (ev) {
-        if (ev.key === 'Enter') { ev.preventDefault(); span.blur(); }
-        else if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
-        ev.stopPropagation();
-      });
+      span.addEventListener('keydown', onRenameKey);
       span.addEventListener('blur', function () { finish(true); }, { once: true });
     }
     function dblClick(e) {
@@ -2612,9 +2937,10 @@
       let value;
       if (t.type === 'checkbox') value = t.checked;
       else value = t.value;
-      applyBind(spec, value, t);
+      const isTextTyping = e.type === 'input' && t.tagName === 'INPUT' && t.type === 'text';
+      applyBind(spec, value, t, isTextTyping);
     }
-    function applyBind(spec, value, el) {
+    function applyBind(spec, value, el, isTextTyping) {
       const model = state.model;
       if (spec.t === 'entity') {
         const ent = getEntity(spec.id);
@@ -2678,7 +3004,21 @@
         else isa.parentId = value ? String(value) : null;
       }
       schedulePush();
-      refresh({ keepInspector: true });
+      if (isTextTyping) {
+        renderNodes();
+        drawEdges();
+        renderOutline();
+        clearTimeout(schemaTimer);
+        schemaTimer = setTimeout(function () {
+          rebuildOutputs();
+          renderChecks();
+          renderSchema();
+          saveDraft();
+        }, 180);
+      } else {
+        clearTimeout(schemaTimer);
+        refresh({ keepInspector: true });
+      }
     }
 
     function command(act, btn) {
@@ -2697,6 +3037,24 @@
         case 'save': saveModel(); break;
         case 'open': openModal(); break;
         case 'export-json': exportJson(); break;
+        case 'export-svg': exportSvg(); break;
+        case 'export-png': exportPng(); break;
+        case 'copy-schema': {
+          const txt = schemaTextOf(state.schema);
+          if (!txt) { ui.toast('没有可复制的模式', 'warn'); break; }
+          io.copy(txt).then(function (ok) {
+            ui.toast(ok ? '已复制逻辑模式' : '复制失败，请手动选择', ok ? 'ok' : 'err');
+          });
+          break;
+        }
+        case 'export-sql': {
+          const sql = schemaSqlOf(state.schema);
+          if (!sql) { ui.toast('没有可导出的 SQL', 'warn'); break; }
+          io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql');
+          ui.toast('已导出 SQL', 'ok');
+          break;
+        }
+        case 'send-translater': sendToTranslater(); break;
         case 'import-json': importJson(); break;
         case 'undo': undo(); break;
         case 'redo': redo(); break;
@@ -2738,7 +3096,7 @@
           if (!part) break;
           if (act === 'set-min') part.min = d.v === '1' ? 1 : 0;
           else part.max = d.v === 'N' ? 'N' : '1';
-          pushNow();
+          commitChange();
           refresh({ keepInspector: true });
           hideEdgeMenu(false);
           (function (relId, pid) {
@@ -2755,7 +3113,7 @@
           const bits = String(d.v).split(',');
           isa.totality = bits[0] === 'p' ? 'p' : 't';
           isa.exclusivity = bits[1] === 'o' ? 'o' : 'e';
-          pushNow();
+          commitChange();
           refresh({ keepInspector: true });
           hideEdgeMenu(false);
           break;
@@ -2764,23 +3122,27 @@
           const ent = getEntity(d.id);
           if (!ent) break;
           state.model.isas.forEach(function (i) { i.childIds = i.childIds.filter(function (c) { return c !== ent.id; }); });
-          state.model.isas = state.model.isas.filter(function (i) { return i.childIds.length || i.parentId; });
-          pushNow(); refresh(); ui.toast('已解除继承关系');
+          pruneEmptyIsas();
+          commitChange(); refresh(); ui.toast('已解除继承关系');
           break;
         }
         case 'attr-card': {
           const owner = d.owner === 'entity' ? getEntity(d.ownerId) : getRel(d.ownerId);
           const a = owner && owner.attributes.find(function (x) { return x.id === d.attrId; });
           if (!a) break;
-          a.nocard = btn.value === 'none';
-          a.multi = btn.value === 'N';
-          pushNow(); refresh();
-          ui.toast(a.nocard ? '已设为普通属性（不显示基数）' : (a.multi ? '已设为多值属性（cardinality N）' : '已设为单值属性（cardinality 1）'));
+          const v = btn.value;
+          if (v === 'none') { a.nocard = true; a.multi = false; a.min = 1; }
+          else if (v === 'opt' || v === '1') { a.nocard = false; a.multi = false; a.min = 0; }
+          else if (v === 'multi1') { a.nocard = false; a.multi = true; a.min = 1; }
+          else { a.nocard = false; a.multi = true; a.min = 0; }
+          commitChange(); refresh();
+          ui.toast(a.nocard ? '已设为普通必填 (1,1)' : (a.multi ? ('已设为多值属性 (' + a.min + ',N)') : '已设为可选单值 (0,1)'));
           break;
         }
         case 'layout':
-          if (state.model.entities.length) { dirty = true; pushNow(); }
+          pushNow();
           autoLayout();
+          if (state.model.entities.length) commitChange();
           break;
         case 'zoom-in': zoomAt(1.15); break;
         case 'zoom-out': zoomAt(1 / 1.15); break;
@@ -2807,7 +3169,7 @@
             ui.toast('这个外键已经存在', 'warn'); break;
           }
           ent.fks.push({ id: uid('fk'), refEntityId: refEntityId, refAttrId: refAttrId, relId: relId });
-          pushNow(); refresh();
+          commitChange(); refresh();
           ui.toast('已添加外键 ' + ref.name + ' → ' + target.name, 'ok');
           break;
         }
@@ -2815,7 +3177,7 @@
           const ent = getEntity(d.entityId);
           if (!ent) break;
           ent.fks = (ent.fks || []).filter(function (f) { return f.id !== d.fkId; });
-          pushNow(); refresh();
+          commitChange(); refresh();
           ui.toast('已删除外键', 'ok');
           break;
         }
@@ -2828,7 +3190,7 @@
             ui.prompt({ title: '重命名泛化', label: '名称', value: isa.name }).then(function (v) {
               if (!v) return;
               isa.name = v;
-              pushNow(); refresh();
+              commitChange(); refresh();
             });
             break;
           }
@@ -2836,9 +3198,9 @@
           const span = nodesEl.querySelector(sel);
           const node = getNode(ntype, nid);
           if (!span || !node) break;
+          span.textContent = node.name;
           inlineRename(span, node.name, function (v) {
             node.name = v;
-            pushNow(); refresh();
           });
           break;
         }
@@ -2891,11 +3253,15 @@
     function addParticipant(relId) {
       const rel = getRel(relId);
       if (!rel) return;
-      const used = rel.participants.map(function (p) { return p.entityId; });
-      const free = state.model.entities.find(function (e) { return used.indexOf(e.id) < 0; });
+      const counts = {};
+      rel.participants.forEach(function (p) { counts[p.entityId] = (counts[p.entityId] || 0) + 1; });
+      const free = state.model.entities.find(function (e) { return !counts[e.id]; }) ||
+        state.model.entities.find(function (e) { return (counts[e.id] || 0) < 2; });
       if (!free) { ui.toast('没有可添加的实体了', 'warn'); return; }
+      const occ = counts[free.id] || 0;
       rel.participants.push({ id: uid('p'), entityId: free.id, min: 0, max: 'N', role: '' });
-      dirty = true; pushNow(); refresh();
+      commitChange(); refresh();
+      if (occ === 1) ui.toast('已添加自反参与端，建议在右侧设置角色名');
     }
     function delParticipant(relId, pid) {
       const rel = getRel(relId);
@@ -2918,7 +3284,6 @@
     function removeIsa(isaId) {
       const isa = getIsa(isaId);
       if (!isa) return;
-      const kids = isa.childIds.map(function (id) { return getEntity(id); }).filter(Boolean);
       state.model.isas = state.model.isas.filter(function (i) { return i.id !== isaId; });
       if (state.selected && state.selected.ntype === 'isa' && state.selected.id === isaId) {
         state.selected = null;
@@ -2926,7 +3291,7 @@
       }
       hideEdgeMenu(false);
       hideNodeMenu(false);
-      pushNow();
+      commitChange();
       refresh();
       ui.toast('泛化已删除，实体已恢复为普通实体');
     }
@@ -2935,7 +3300,8 @@
       const isa = getIsa(isaId);
       if (!isa) return;
       isa.childIds = isa.childIds.filter(function (c) { return c !== childId; });
-      dirty = true; pushNow(); refresh();
+      pruneEmptyIsas();
+      commitChange(); refresh();
     }
 
     function onClick(e) {
@@ -2995,6 +3361,15 @@
       bindInputs(e);
     });
     document.addEventListener('keydown', onKeyDown);
+    function onLangChange() {
+      rebuildOutputs();
+      renderNodes();
+      drawEdges();
+      renderChecks();
+      renderSchema();
+      renderInspector();
+    }
+    window.addEventListener('ddb:lang', onLangChange);
 
     /* ---------- 启动 ---------- */
     if (loadDraft()) history.reset();
@@ -3066,12 +3441,18 @@
     })();
     return function unmount() {
       if (removePinch) removePinch();
+      hideCpkPop(false);
+      document.removeEventListener('pointerdown', onCpkPointerDown, true);
+      document.removeEventListener('keydown', onCpkKeyDown);
+      window.removeEventListener('wheel', onCpkWheel, { capture: true });
+      window.removeEventListener('ddb:lang', onLangChange);
       document.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointermove', pointerMove);
       window.removeEventListener('pointerup', pointerUp);
       window.removeEventListener('pointercancel', pointerUp);
       clearTimeout(histTimer);
       clearTimeout(draftTimer);
+      clearTimeout(schemaTimer);
       root.innerHTML = '';
     };
   }

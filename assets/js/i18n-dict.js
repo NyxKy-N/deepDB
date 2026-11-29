@@ -2619,3 +2619,52 @@ window.DDB_I18N_DICT = {
   };
   Object.keys(m).forEach(function (k) { D.en.texts[k] = m[k][0]; D.it.texts[k] = m[k][1]; });
 })();
+
+/* patch-designer-polish — designER fixes, exports, schema actions, role, types */
+(function () {
+  var D = window.DDB_I18N_DICT; if (!D || !D.en || !D.it) return;
+  var m = {
+    "导出 JSON": ["Export JSON", "Esporta JSON"],
+    "导出 SVG": ["Export SVG", "Esporta SVG"],
+    "导出 PNG": ["Export PNG", "Esporta PNG"],
+    "导出为 .svg 矢量图": ["Export as .svg vector", "Esporta come vettoriale .svg"],
+    "导出为 .png 图片": ["Export as .png image", "Esporta come immagine .png"],
+    "复制模式": ["Copy schema", "Copia schema"],
+    "导出 SQL": ["Export SQL", "Esporta SQL"],
+    "去 translatER 练习": ["Practice in translatER", "Esercitati in translatER"],
+    "重构警告": ["Refactoring warnings", "Avvisi di ristrutturazione"],
+    "AUTO（自动推断）": ["AUTO (inferred)", "AUTO (dedotto)"],
+    "普通必填 (1,1)": ["Required single (1,1)", "Singolo obbligatorio (1,1)"],
+    "可选单值 (0,1)": ["Optional single (0,1)", "Singolo opzionale (0,1)"],
+    "多值可选 (0,N)": ["Multi-valued optional (0,N)", "Multivalore opzionale (0,N)"],
+    "多值必填 (1,N)": ["Multi-valued required (1,N)", "Multivalore obbligatorio (1,N)"],
+    "可选，自反关系建议填写": ["Optional; recommended for recursive", "Opzionale; consigliato per ricorsive"],
+    "导入失败：这不是有效的 ER 模型文件": ["Import failed: not a valid ER model file", "Importazione non riuscita: file ER non valido"],
+    "导入模型": ["Import model", "Importa modello"],
+    "导入新模型会替换当前画布内容。确定继续？": ["Importing a new model will replace the current canvas. Continue?", "L'importazione sostituirà la tela corrente. Continuare?"],
+    "模型还是空的": ["Model is still empty", "Il modello è vuoto"],
+    "先添加实体再转换": ["Add entities before translating", "Aggiungi entità prima di tradurre"],
+    "没有可复制的模式": ["No schema to copy yet", "Nessuno schema da copiare"],
+    "没有可导出的 SQL": ["No SQL to export yet", "Nessun SQL da esportare"],
+    "已导出 SVG": ["Exported SVG", "SVG esportato"],
+    "已导出 PNG": ["Exported PNG", "PNG esportato"],
+    "导出 PNG 失败": ["Failed to export PNG", "Esportazione PNG non riuscita"],
+    "已导出 SQL": ["Exported SQL", "SQL esportato"],
+    "已复制逻辑模式": ["Logical schema copied", "Schema logico copiato"],
+    "已添加自反参与端，建议在右侧设置角色名": ["Recursive participant added; set a role name on the right", "Partecipante ricorsivo aggiunto; imposta un ruolo a destra"],
+    "已设为普通必填 (1,1)": ["Set to required single (1,1)", "Impostato come singolo obbligatorio (1,1)"],
+    "已设为可选单值 (0,1)": ["Set to optional single (0,1)", "Impostato come singolo opzionale (0,1)"],
+    "已设为多值属性 (0,N)": ["Set to multi-valued (0,N)", "Impostato come multivalore (0,N)"],
+    "已设为多值属性 (1,N)": ["Set to multi-valued (1,N)", "Impostato come multivalore (1,N)"],
+    "Loaded model from designER": ["Loaded model from designER", "Modello caricato da designER"]
+  };
+  Object.keys(m).forEach(function (k) {
+    D.zh.texts[k] = k;
+    D.en.texts[k] = m[k][0];
+    D.it.texts[k] = m[k][1];
+    D.zh.attrs[k] = k;
+    D.en.attrs[k] = m[k][0];
+    D.it.attrs[k] = m[k][1];
+  });
+  D.zh.texts["Loaded model from designER"] = "已从 designER 载入模型";
+})();
