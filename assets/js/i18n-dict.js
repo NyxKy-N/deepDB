@@ -2668,3 +2668,30 @@ window.DDB_I18N_DICT = {
   });
   D.zh.texts["Loaded model from designER"] = "已从 designER 载入模型";
 })();
+
+/* patch-isa-keys-translater — child-first ISA copy & translatER output tabs */
+(function () {
+  var D = window.DDB_I18N_DICT; if (!D || !D.en || !D.it) return;
+  var m = {
+    "再点击另一个实体，它将成为「": ["Now click another entity to make it the parent of “", "Ora fai clic su un'altra entità per renderla padre di «"],
+    "」的父实体。": ["”.", "»."],
+    "点按钮后再点另一个实体，当前实体将继承对方（对方为父实体）。": ["Click this button, then click another entity as its parent (this entity inherits from it).", "Premi il pulsante, poi fai clic su un'altra entità come padre (questa entità eredita da essa)."],
+    "　已选中 · 点击另一个实体设为父实体 · Esc 取消": ["  selected · click another entity as parent · Esc to cancel", "  selezionata · fai clic su un'altra entità come padre · Esc per annullare"],
+    "Schema": ["Schema", "Schema"],
+    "SQL DDL": ["SQL DDL", "SQL DDL"],
+    "SQL DDL copied": ["SQL DDL copied", "SQL DDL copiato"],
+    "Markdown exported": ["Markdown exported", "Markdown esportato"],
+    "Foreign keys": ["Foreign keys", "Chiavi esterne"],
+    "Unique": ["Unique", "Univoci"]
+  };
+  Object.keys(m).forEach(function (k) {
+    D.zh.texts[k] = k;
+    D.en.texts[k] = m[k][0];
+    D.it.texts[k] = m[k][1];
+  });
+  D.zh.texts["Schema"] = "关系模式";
+  D.zh.texts["SQL DDL copied"] = "SQL DDL 已复制";
+  D.zh.texts["Markdown exported"] = "Markdown 已导出";
+  D.zh.texts["Foreign keys"] = "外键引用";
+  D.zh.texts["Unique"] = "唯一约束";
+})();

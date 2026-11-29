@@ -589,11 +589,8 @@
       if (names.length > shown.length) text += ' +' + (names.length - shown.length);
       return text;
     }
-    function compoundKeyHTML(owner) {
-      const names = keyNamesOf(owner);
-      if (names.length < 2) return '';
-      return '<div class="er-cpk" role="button" tabindex="0" data-keys="' + esc(JSON.stringify(names)) + '" title="' + esc(cpkTitle(true, names) + names.join(' + ')) + '">' +
-        '<span class="er-cpk-k">复合键</span><span class="er-cpk-v">' + esc(keySummary(names)) + '</span></div>';
+    function compoundKeyHTML() {
+      return '';
     }
     /* ---------- 外键（引用的另一端实体的主键） ---------- */
     function findAttrById(owner, attrId) {
@@ -627,23 +624,44 @@
     function fkLabel(e) {
       return e.target.name + '.' + e.ref.name;
     }
-
-    /* 实体主键 / 外键标签：没有自有键时外键作为 PK；有自有键时分别展示 */
-    function entityKeyHTML(ent) {
-      const own = keyNamesOf(ent);
-      const fkNames = fkEntries(ent).map(fkLabel);
-      if (fkNames.length) {
-        if (!own.length) {
-          const fkText = fkNames.join(' · ');
-          return '<div class="er-fk er-fk-pk" role="button" tabindex="0" data-keys="' + esc(JSON.stringify(fkNames)) + '" title="' + esc(cpkTitle(false, fkNames) + fkText) + '">' +
-            '<span class="er-fk-k">PK</span><span class="er-fk-v">' + esc(clipLabel(fkText, 26)) + '</span></div>';
+    /* 外部标识关系（外键 / 弱实体标识关系）：用于画布上绘制 chiave esterna / chiave composta */
+    function externalIdRelIds(ent) {
+      if (!ent) return [];
+      const byRel = {};
+      const order = [];
+      fkEntries(ent).forEach(function (e) {
+        if (!e.rel) return;
+        if (!byRel[e.rel.id]) {
+          byRel[e.rel.id] = { relId: e.rel.id, rel: e.rel, labels: [] };
+          order.push(byRel[e.rel.id]);
         }
-        const fkText = fkNames.join(' · ');
-        return compoundKeyHTML(ent) +
-          '<div class="er-fk" role="button" tabindex="0" data-keys="' + esc(JSON.stringify(fkNames)) + '" title="' + esc('外键: ' + fkText) + '">' +
-          '<span class="er-fk-k">FK</span><span class="er-fk-v">' + esc(clipLabel(fkText, 24)) + '</span></div>';
+        byRel[e.rel.id].labels.push(fkLabel(e));
+      });
+      if (ent.weak) {
+        let best = null;
+        for (let i = 0; i < state.model.relationships.length; i += 1) {
+          const rel = state.model.relationships[i];
+          const mine = rel.participants.find(function (p) { return p.entityId === ent.id; });
+          if (!mine || mine.max !== '1') continue;
+          const others = rel.participants.filter(function (p) { return p.entityId !== ent.id; });
+          if (others.length !== 1) continue;
+          const owner = getEntity(others[0].entityId);
+          if (!owner || owner.id === ent.id) continue;
+          if (mine.min === 1) { best = { rel: rel, owner: owner }; break; }
+          if (!best) best = { rel: rel, owner: owner };
+        }
+        if (best && !byRel[best.rel.id]) {
+          const ownerKeys = keyNamesOf(best.owner);
+          const lbl = best.owner.name + '.' + (ownerKeys[0] || 'id');
+          byRel[best.rel.id] = { relId: best.rel.id, rel: best.rel, labels: [lbl] };
+          order.push(byRel[best.rel.id]);
+        }
       }
-      return compoundKeyHTML(ent);
+      return order;
+    }
+
+    function entityKeyHTML() {
+      return '';
     }
 
     /* ---------- 键 chip 详情浮层：点击复合键 / 外键查看完整键名 ---------- */
@@ -676,7 +694,7 @@
       try { names = JSON.parse(chip.getAttribute('data-keys') || '[]'); } catch (err) { names = []; }
       if (!names.length) return;
       hideCpkPop(false);
-      const isComposite = chip.classList.contains('er-cpk');
+      const isComposite = chip.classList.contains('er-cpk') || chip.getAttribute('data-composite') === '1';
       const txt = cpkTexts(isComposite, names.length);
       const pop = document.createElement('div');
       pop.className = 'cpk-pop';
@@ -707,7 +725,7 @@
     }
     function onCpkPointerDown(e) {
       if (!cpkPop) return;
-      if (e.target.closest('#cpkPop') || e.target.closest('.er-cpk, .er-fk')) return;
+      if (e.target.closest('#cpkPop') || e.target.closest('.er-cpk, .er-fk, .e-keyhit')) return;
       hideCpkPop(true);
     }
     function onCpkKeyDown(e) {
@@ -720,6 +738,13 @@
     document.addEventListener('pointerdown', onCpkPointerDown, true);
     document.addEventListener('keydown', onCpkKeyDown);
     window.addEventListener('wheel', onCpkWheel, { passive: true, capture: true });
+    edgesEl.addEventListener('click', function (e) {
+      const hit = e.target.closest('.e-keyhit');
+      if (!hit || state.linking) return;
+      e.preventDefault();
+      e.stopPropagation();
+      toggleCpkPop(hit);
+    });
     nodesEl.addEventListener('click', function (e) {
       const chip = e.target.closest('.er-cpk, .er-fk');
       if (!chip || !nodesEl.contains(chip) || state.linking) return;
@@ -850,7 +875,8 @@
       const attrOnly = state.selected && state.selected.attrOnly;
       const sel = state.selectedAttr === a.id && state.selected && state.selected.id === rootId && (!attrOnly || state.selected.ntype === rootKind);
       const isWeak = ownerEnt && ownerEnt.weak;
-      const keyCount = ownerKeyStats(rootKind, rootId).total;
+      const extCount = (rootKind === 'entity' && ownerEnt) ? externalIdRelIds(ownerEnt).length : 0;
+      const keyCount = ownerKeyStats(rootKind, rootId).total + extCount;
       const cls = ['er-attr-node'];
       if (a.multi) cls.push('is-multi');
       if (a.key) {
@@ -1076,6 +1102,8 @@
       const pos = layoutAttrs(geo);
       edgesEl.innerHTML = '';
       overlayEl.innerHTML = '';
+      const attrStems = {};
+      const relStems = {};
       function attrLink(parentShape, attrId, cls) {
         const ap = pos[attrId];
         if (!ap || !parentShape) return;
@@ -1084,6 +1112,7 @@
         const ln = svgLine(p1.x, p1.y, p2.x, p2.y, cls || 'attr');
         ln.setAttribute('stroke-linecap', 'round');
         edgesEl.appendChild(ln);
+        attrStems[attrId] = { p1: p1, p2: p2 };
       }
       // 实体 / 关系 → 属性小球，以及复合属性 → 子属性
       state.model.entities.forEach(function (ent) {
@@ -1102,57 +1131,6 @@
           (a.children || []).forEach(function (c) { attrLink(pos[a.id], c.id, 'attr child'); });
         });
       });
-      // 复合键：把同一所有者下的多个主键小球串起来，并在端头点一个小黑点
-      function drawKeyChains(owner, rootKind, rootId) {
-        const stats = ownerKeyStats(rootKind, rootId);
-        if (stats.total < 2) return;
-        const g = geo[rootId];
-        if (!g) return;
-        const keys = [];
-        (owner.attributes || []).forEach(function (a) {
-          if (a.key && pos[a.id]) keys.push({ p: pos[a.id], kind: 'attr' });
-          (a.children || []).forEach(function (c) {
-            if (c.key && pos[c.id]) keys.push({ p: pos[c.id], kind: 'child', parent: pos[a.id] });
-          });
-        });
-        if (keys.length < 2) return;
-        const cx = g.x, cy = g.y;
-        const contacts = keys.map(function (k) {
-          const e = edgePoint(g, k.p, g);
-          return { x: e.x, y: e.y, ang: Math.atan2(k.p.y - cy, k.p.x - cx), k: k };
-        }).sort(function (m, n) { return m.ang - n.ang; });
-        function outward(x, y) {
-          const dx = x - cx, dy = y - cy;
-          const l = Math.hypot(dx, dy) || 1;
-          return { x: dx / l, y: dy / l };
-        }
-        function keyPath(x1, y1, x2, y2, bow) {
-          const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
-          const o = outward(mx, my);
-          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-          path.setAttribute('d', 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + (mx + o.x * bow).toFixed(1) + ',' + (my + o.y * bow).toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1));
-          path.setAttribute('class', 'e-line keychain');
-          path.setAttribute('fill', 'none');
-          edgesEl.appendChild(path);
-        }
-        for (let i = 1; i < contacts.length; i++) {
-          keyPath(contacts[i - 1].x, contacts[i - 1].y, contacts[i].x, contacts[i].y, 14);
-        }
-        contacts.forEach(function (c) {
-          if (c.k.kind !== 'child' || !c.k.parent) return;
-          const f = edgePoint(c.k.p, c.k.parent, c.k.p);
-          keyPath(f.x, f.y, c.x, c.y, 18);
-        });
-        const head = contacts[0];
-        const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-        dot.setAttribute('cx', head.x.toFixed(1));
-        dot.setAttribute('cy', head.y.toFixed(1));
-        dot.setAttribute('r', 3.2);
-        dot.setAttribute('class', 'e-keydot');
-        edgesEl.appendChild(dot);
-      }
-      state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
-      state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
       function svgCurve(x1, y1, cx, cy, x2, y2, cls) {
         const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         p.setAttribute('d', 'M' + x1.toFixed(1) + ',' + y1.toFixed(1) + ' Q' + cx.toFixed(1) + ',' + cy.toFixed(1) + ' ' + x2.toFixed(1) + ',' + y2.toFixed(1));
@@ -1174,7 +1152,7 @@
           }
           const t = 0.58;
           const mx = pa.x + dx * t, my = pa.y + dy * t;
-          return { x: mx + nx * 13, y: my + ny * 13 };
+          return { x: mx + nx * 13, y: my + ny * 13, ctrl: null };
         }
         const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
         const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
@@ -1189,7 +1167,7 @@
         const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
         const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
         const sign = curveOffset >= 0 ? 1 : -1;
-        return { x: qx + nx * sign * 14, y: qy + ny * sign * 14 };
+        return { x: qx + nx * sign * 14, y: qy + ny * sign * 14, ctrl: { x: cx, y: cy } };
       }
       state.model.relationships.forEach(function (rel) {
         const a = geo[rel.id];
@@ -1208,8 +1186,188 @@
           const pb = edgePoint(b, a, b);
           const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset);
           addCardLabel(lbl.x, lbl.y, '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
+          const stemKey = rel.id + ':' + p.entityId;
+          if (!relStems[stemKey]) {
+            relStems[stemKey] = { pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl };
+          }
         });
       });
+      // chiave composta（多键弧线 + 交叉小圆点 + 端头实心黑圆）与 chiave esterna（外部标识横杠 + 实心黑圆）
+      function drawKeyChains(owner, rootKind, rootId) {
+        const g = geo[rootId];
+        if (!g) return;
+        const cx = g.x, cy = g.y;
+        const unit = function (ax, ay, bx, by) {
+          const dx = bx - ax, dy = by - ay;
+          const l = Math.hypot(dx, dy) || 1;
+          return { x: dx / l, y: dy / l, len: l };
+        };
+        const stems = [];
+        const usedAttrStems = {};
+        (owner.attributes || []).forEach(function (a) {
+          if (a.key && attrStems[a.id]) {
+            const st = attrStems[a.id];
+            const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
+            const d = util.clamp(u.len * 0.48, 14, 24);
+            stems.push({
+              p: { x: st.p1.x + u.x * d, y: st.p1.y + u.y * d },
+              u: { x: u.x, y: u.y },
+              isExternal: false
+            });
+            usedAttrStems[a.id] = true;
+          }
+          (a.children || []).forEach(function (c) {
+            if (!c.key) return;
+            const st = attrStems[c.id] || (!usedAttrStems[a.id] && attrStems[a.id]);
+            if (!st) return;
+            const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
+            const d = util.clamp(u.len * 0.48, 14, 24);
+            stems.push({
+              p: { x: st.p1.x + u.x * d, y: st.p1.y + u.y * d },
+              u: { x: u.x, y: u.y },
+              isExternal: false
+            });
+            usedAttrStems[a.id] = true;
+          });
+        });
+        const extList = rootKind === 'entity' ? externalIdRelIds(owner) : [];
+        extList.forEach(function (item) {
+          const rs = relStems[item.relId + ':' + owner.id];
+          if (!rs) return;
+          const aim = rs.ctrl || rs.pa;
+          const u = unit(rs.pb.x, rs.pb.y, aim.x, aim.y);
+          const fullLen = Math.hypot(rs.pa.x - rs.pb.x, rs.pa.y - rs.pb.y);
+          const d = util.clamp(fullLen * 0.22, 16, 26);
+          stems.push({
+            p: { x: rs.pb.x + u.x * d, y: rs.pb.y + u.y * d },
+            u: { x: u.x, y: u.y },
+            isExternal: true,
+            lbl: rs.lbl
+          });
+        });
+        if (!stems.length) return;
+        const ownNames = keyNamesOf(owner);
+        const fkNames = rootKind === 'entity' ? fkEntries(owner).map(fkLabel) : [];
+        const allKeyNames = ownNames.concat(fkNames.length ? fkNames : extList.reduce(function (acc, it) { return acc.concat(it.labels); }, []));
+        const addHit = function (x, y, isComposite) {
+          if (!allKeyNames.length) return;
+          const hit = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          hit.setAttribute('cx', x.toFixed(1));
+          hit.setAttribute('cy', y.toFixed(1));
+          hit.setAttribute('r', 10);
+          hit.setAttribute('class', 'e-keyhit');
+          hit.setAttribute('data-keys', JSON.stringify(allKeyNames));
+          hit.setAttribute('data-composite', isComposite ? '1' : '0');
+          hit.setAttribute('title', allKeyNames.join(' + '));
+          edgesEl.appendChild(hit);
+        };
+        const addCross = function (pt) {
+          const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          dot.setAttribute('r', 2.6);
+          dot.setAttribute('class', 'e-keycross');
+          edgesEl.appendChild(dot);
+        };
+        const addMainDot = function (pt, isComposite) {
+          const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          dot.setAttribute('r', 5.2);
+          dot.setAttribute('class', 'e-keydot');
+          edgesEl.appendChild(dot);
+          addHit(pt.x, pt.y, isComposite);
+        };
+
+        // Case A: chiave esterna（单外部标识关系，无自有键）
+        if (stems.length === 1 && stems[0].isExternal && ownNames.length === 0) {
+          const st = stems[0];
+          const P = st.p;
+          let nx = -st.u.y, ny = st.u.x;
+          const candA = { x: P.x + nx * 24, y: P.y + ny * 24 };
+          const candB = { x: P.x - nx * 24, y: P.y - ny * 24 };
+          if (st.lbl) {
+            const dA = Math.hypot(candA.x - st.lbl.x, candA.y - st.lbl.y);
+            const dB = Math.hypot(candB.x - st.lbl.x, candB.y - st.lbl.y);
+            if (dB > dA) { nx = -nx; ny = -ny; }
+          } else if (candB.x < candA.x || (Math.abs(candB.x - candA.x) < 2 && candB.y < candA.y)) {
+            nx = -nx; ny = -ny;
+          }
+          const S = { x: P.x + nx * 24, y: P.y + ny * 24 };
+          const Q = { x: P.x - nx * 7, y: P.y - ny * 7 };
+          const E = { x: P.x - nx * 13 - st.u.x * 4, y: P.y - ny * 13 - st.u.y * 4 };
+          const bar = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          bar.setAttribute('d', 'M' + S.x.toFixed(1) + ',' + S.y.toFixed(1) +
+            ' L' + P.x.toFixed(1) + ',' + P.y.toFixed(1) +
+            ' Q' + Q.x.toFixed(1) + ',' + Q.y.toFixed(1) + ' ' + E.x.toFixed(1) + ',' + E.y.toFixed(1));
+          bar.setAttribute('class', 'e-line keychain');
+          bar.setAttribute('fill', 'none');
+          edgesEl.appendChild(bar);
+          addCross(P);
+          addMainDot(S, false);
+          return;
+        }
+        if (stems.length < 2) return;
+
+        // Case B: chiave composta（按角度排序，绕开最大空隙取最短弧）
+        const ordered = stems.map(function (st) {
+          return { st: st, p: st.p, ang: Math.atan2(st.p.y - cy, st.p.x - cx) };
+        }).sort(function (a, b) { return a.ang - b.ang; });
+        let maxGap = -1, gapIdx = 0;
+        for (let i = 0; i < ordered.length; i += 1) {
+          const nextIdx = (i + 1) % ordered.length;
+          let gap = ordered[nextIdx].ang - ordered[i].ang;
+          if (gap <= 0) gap += Math.PI * 2;
+          if (gap > maxGap) { maxGap = gap; gapIdx = i; }
+        }
+        const seq = [];
+        for (let i = 0; i < ordered.length; i += 1) {
+          seq.push(ordered[(gapIdx + 1 + i) % ordered.length]);
+        }
+        const ctrls = [];
+        for (let i = 0; i < seq.length - 1; i += 1) {
+          const A = seq[i].p, B = seq[i + 1].p;
+          const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
+          let dx = mx - cx, dy = my - cy;
+          let dist = Math.hypot(dx, dy);
+          let ox, oy;
+          if (dist > 8) {
+            ox = dx / dist; oy = dy / dist;
+          } else {
+            const u = unit(A.x, A.y, B.x, B.y);
+            ox = u.y; oy = -u.x;
+            dist = 0;
+          }
+          const boxR = 1 / (Math.abs(ox) / (g.w / 2 + 16) + Math.abs(oy) / (g.h / 2 + 16));
+          const push = util.clamp(Math.max(18, 2 * (boxR - dist) + 12), 18, 88);
+          ctrls.push({ x: mx + ox * push, y: my + oy * push });
+        }
+        const t0 = unit(seq[0].p.x, seq[0].p.y, ctrls[0].x, ctrls[0].y);
+        const startPt = { x: seq[0].p.x - t0.x * 7, y: seq[0].p.y - t0.y * 7 };
+        const lastCtrl = ctrls[ctrls.length - 1];
+        const lastPt = seq[seq.length - 1].p;
+        const t1 = unit(lastCtrl.x, lastCtrl.y, lastPt.x, lastPt.y);
+        const endPt = { x: lastPt.x + t1.x * 8, y: lastPt.y + t1.y * 8 };
+        const dParts = [
+          'M' + startPt.x.toFixed(1) + ',' + startPt.y.toFixed(1),
+          'L' + seq[0].p.x.toFixed(1) + ',' + seq[0].p.y.toFixed(1)
+        ];
+        for (let i = 0; i < ctrls.length; i += 1) {
+          dParts.push('Q' + ctrls[i].x.toFixed(1) + ',' + ctrls[i].y.toFixed(1) + ' ' + seq[i + 1].p.x.toFixed(1) + ',' + seq[i + 1].p.y.toFixed(1));
+        }
+        dParts.push('L' + endPt.x.toFixed(1) + ',' + endPt.y.toFixed(1));
+        const arc = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        arc.setAttribute('d', dParts.join(' '));
+        arc.setAttribute('class', 'e-line keychain');
+        arc.setAttribute('fill', 'none');
+        edgesEl.appendChild(arc);
+        seq.forEach(function (item) { addCross(item.p); });
+        const outDir = unit(cx, cy, lastPt.x, lastPt.y);
+        const dotPt = { x: lastPt.x + t1.x * 11 + outDir.x * 2, y: lastPt.y + t1.y * 11 + outDir.y * 2 };
+        addMainDot(dotPt, true);
+      }
+      state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
+      state.model.relationships.forEach(function (rel) { drawKeyChains(rel, 'relationship', rel.id); });
       state.model.isas.forEach(function (isa) {
         if (!isa.parentId) return;
         const par = geo[isa.parentId];
@@ -1224,7 +1382,7 @@
         const px = -uy, py = ux;
         const ax = par.x + (vertical ? 0 : sign * (par.w / 2 + 1));
         const ay = par.y + (vertical ? sign * (par.h / 2 + 1) : 0);
-        const TW = 9, TD = 16;
+        const TW = 8.5, TD = 15;
         const tri = document.createElementNS('http://www.w3.org/2000/svg', 'polygon');
         tri.setAttribute('points', [
           ax + ',' + ay,
@@ -1233,44 +1391,88 @@
         ].join(' '));
         tri.setAttribute('class', 'e-isa-tri');
         edgesEl.appendChild(tri);
-        // 各子实体在主方向上的投影，决定总线位置与长度
         const projs = kids.map(function (k) {
+          const halfAlong = vertical ? (k.h || 64) / 2 : (k.w || 160) / 2;
+          const along = (k.x - ax) * ux + (k.y - ay) * uy;
           return {
             k: k,
-            along: (k.x - ax) * ux + (k.y - ay) * uy,
+            along: along,
+            nearAlong: along - halfAlong,
             off: (k.x - ax) * px + (k.y - ay) * py
           };
         });
-        let busDist = 58;
-        if (projs.length) {
-          const minAlong = Math.min.apply(null, projs.map(function (o) { return o.along; }));
-          busDist = util.clamp(Math.min(minAlong - 26, 170), TD + 16, 170);
+        const fwd = projs.filter(function (o) { return o.nearAlong > TD + 14; });
+        let busDist = TD + 28;
+        if (fwd.length) {
+          const minNear = Math.min.apply(null, fwd.map(function (o) { return o.nearAlong; }));
+          busDist = util.clamp(Math.round((TD + minNear) * 0.48), TD + 18, 128);
         }
         const bx = ax + ux * busDist, by = ay + uy * busDist;
-        edgesEl.appendChild(svgLine(ax + ux * TD, ay + uy * TD, bx, by, 'thick'));
-        // 每个子实体的落点：沿总线方向平移 30px 再垂直 / 水平落到实体边界，
-        // 全部是直线段（不画斜线），同时避开边界正中的属性小球
-        const drops = projs.map(function (o) {
-          const t = o.off;
-          const k = o.k;
-          const hw = (k.w || 160) / 2, hh = (k.h || 92) / 2;
-          let tx, ty;
-          if (vertical) {
-            tx = k.x;
-            ty = sign > 0 ? k.y - hh : k.y + hh;
-          } else {
-            ty = k.y;
-            tx = sign > 0 ? k.x - hw : k.x + hw;
+        edgesEl.appendChild(svgLine(ax + ux * TD, ay + uy * TD, bx, by, 'isa'));
+        if (projs.length) {
+          const forwardDrops = [];
+          const sideDrops = [];
+          projs.forEach(function (o) {
+            const k = o.k;
+            const hw = (k.w || 160) / 2, hh = (k.h || 64) / 2;
+            if (o.nearAlong >= busDist) {
+              const tx = vertical ? k.x : (sign > 0 ? k.x - hw : k.x + hw);
+              const ty = vertical ? (sign > 0 ? k.y - hh : k.y + hh) : k.y;
+              forwardDrops.push({ t: o.off, x: tx, y: ty });
+            } else {
+              const sideSign = o.off >= 0 ? -1 : 1;
+              const tx = vertical ? (k.x + sideSign * hw) : k.x;
+              const ty = vertical ? k.y : (k.y + sideSign * hh);
+              sideDrops.push({ tx: tx, ty: ty, sideSign: sideSign });
+            }
+          });
+          forwardDrops.forEach(function (d) {
+            const jx = bx + px * d.t, jy = by + py * d.t;
+            const dLen = Math.hypot(d.x - jx, d.y - jy);
+            d.r = (Math.abs(d.t) > 6 && dLen > 14) ? Math.min(8, Math.abs(d.t) * 0.45, dLen * 0.45) : 0;
+          });
+          const allBusT = [0].concat(forwardDrops.map(function (d) { return d.t; }));
+          const tMin = Math.min.apply(null, allBusT), tMax = Math.max.apply(null, allBusT);
+          const minDrop = forwardDrops.find(function (d) { return d.t === tMin; });
+          const maxDrop = forwardDrops.find(function (d) { return d.t === tMax; });
+          const trimMin = (minDrop && tMin < 0) ? minDrop.r : 0;
+          const trimMax = (maxDrop && tMax > 0) ? maxDrop.r : 0;
+          if ((tMax - trimMax) - (tMin + trimMin) > 0.5) {
+            edgesEl.appendChild(svgLine(bx + px * (tMin + trimMin), by + py * (tMin + trimMin), bx + px * (tMax - trimMax), by + py * (tMax - trimMax), 'isa'));
           }
-          return { t: t, x: tx, y: ty };
-        });
-        const span = [0].concat(drops.map(function (d) { return d.t; }));
-        const tMin = Math.min.apply(null, span), tMax = Math.max.apply(null, span);
-        edgesEl.appendChild(svgLine(bx + px * tMin, by + py * tMin, bx + px * tMax, by + py * tMax, 'thick'));
-        drops.forEach(function (d) {
-          edgesEl.appendChild(svgLine(bx + px * d.t, by + py * d.t, d.x, d.y, 'thick'));
-        });
-        // Constraint label (t,e): stays selectable, anchored near the triangle.
+          forwardDrops.forEach(function (d) {
+            const jx = bx + px * d.t, jy = by + py * d.t;
+            if (d.r > 0) {
+              const sDir = d.t > 0 ? -1 : 1;
+              const pStart = { x: jx + px * sDir * d.r, y: jy + py * sDir * d.r };
+              const pEnd = { x: jx + ux * d.r, y: jy + uy * d.r };
+              const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+              path.setAttribute('d', 'M' + pStart.x.toFixed(1) + ',' + pStart.y.toFixed(1) +
+                ' Q' + jx.toFixed(1) + ',' + jy.toFixed(1) + ' ' + pEnd.x.toFixed(1) + ',' + pEnd.y.toFixed(1) +
+                ' L' + d.x.toFixed(1) + ',' + d.y.toFixed(1));
+              path.setAttribute('class', 'e-line isa');
+              path.setAttribute('fill', 'none');
+              edgesEl.appendChild(path);
+            } else {
+              edgesEl.appendChild(svgLine(jx, jy, d.x, d.y, 'isa'));
+            }
+          });
+          sideDrops.forEach(function (d) {
+            const c1x = vertical ? (d.tx + d.sideSign * 16) : bx;
+            const c1y = vertical ? by : (d.ty + d.sideSign * 16);
+            const c2x = vertical ? c1x : d.tx;
+            const c2y = vertical ? d.ty : c1y;
+            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+            path.setAttribute('d', 'M' + bx.toFixed(1) + ',' + by.toFixed(1) +
+              ' L' + c1x.toFixed(1) + ',' + c1y.toFixed(1) +
+              ' L' + c2x.toFixed(1) + ',' + c2y.toFixed(1) +
+              ' L' + d.tx.toFixed(1) + ',' + d.ty.toFixed(1));
+            path.setAttribute('class', 'e-line isa');
+            path.setAttribute('fill', 'none');
+            edgesEl.appendChild(path);
+          });
+        }
+        // Constraint label (t,e): anchored cleanly beside the trunk midpoint.
         const selected = state.selected && state.selected.ntype === 'isa' && state.selected.id === isa.id;
         const lab = document.createElement('button');
         lab.type = 'button';
@@ -1279,8 +1481,9 @@
         lab.setAttribute('data-ntype', 'isa');
         lab.setAttribute('aria-label', '选择泛化约束 ' + isaConstraint(isa));
         lab.textContent = '(' + isaConstraint(isa) + ')';
-        lab.style.left = Math.round(ax + ux * 26 + px * 16) + 'px';
-        lab.style.top = Math.round(ay + uy * 26 + py * 16) + 'px';
+        const trunkMid = TD + Math.max(12, Math.min(20, (busDist - TD) / 2));
+        lab.style.left = Math.round(ax + ux * trunkMid + px * 24) + 'px';
+        lab.style.top = Math.round(ay + uy * trunkMid + py * 24) + 'px';
         overlayEl.appendChild(lab);
       });
     }
@@ -1453,7 +1656,7 @@
       if (from.id === id) { ui.toast('不能链接到自身', 'err'); return; }
       if (state.linking === 'isa') {
         if (from.ntype !== 'entity' || ntype !== 'entity') { ui.toast('ISA 链接需要两个实体', 'err'); return; }
-        const parent = getEntity(from.id), child = getEntity(id);
+        const child = getEntity(from.id), parent = getEntity(id);
         if (!parent || !child) return;
         const childHas = state.model.isas.find(function (i) { return i.childIds.indexOf(child.id) >= 0; });
         if (childHas) { ui.toast('已有父实体：ISA 不允许继承多个实体', 'err'); return; }
@@ -1466,8 +1669,8 @@
         isa.childIds.push(child.id);
         cancelLink();
         commitChange();
-        select('entity', parent.id, null);
-        ui.toast(parent.name + ' ⇢ ' + child.name + '：ISA 链接已创建');
+        select('entity', child.id, null);
+        ui.toast(child.name + ' ⇢ ' + parent.name + '：ISA 链接已创建');
       } else if (state.linking === 'part') {
         if (from.ntype !== 'relationship' || ntype !== 'entity') { ui.toast('关系链接需要选择实体', 'err'); return; }
         const rel = getRel(from.id), ent = getEntity(id);
@@ -1528,8 +1731,8 @@
           (sup ? '<div class="kv"><span class="k">父实体</span><span class="v">' + esc(sup.name) +
             ' <button class="icon-x" title="解除继承" data-act="unlink-isa" data-id="' + ent.id + '">✕</button></span></div>' : '') +
           '<div class="hint">' + (state.linking === 'isa'
-            ? '再点击另一个实体，它将成为「' + esc(ent.name) + '」的子实体。'
-            : '点按钮后再点另一个实体，对方成为子实体。') + '</div>' +
+            ? '再点击另一个实体，它将成为「' + esc(ent.name) + '」的父实体。'
+            : '点按钮后再点另一个实体，当前实体将继承对方（对方为父实体）。') + '</div>' +
           '</div>';
         const parts = state.model.relationships.filter(function (r) {
           return r.participants.some(function (p) { return p.entityId === ent.id; });
@@ -1786,7 +1989,7 @@
         el.innerHTML = '<b>' + esc(nodeName(n)) + '</b>' +
           '<span>' + (state.linking === 'part'
             ? '　已选中 · 点击实体添加参与端 · Esc 取消'
-            : '　已选中 · 点击另一个实体设为子实体 · Esc 取消') + '</span>';
+            : '　已选中 · 点击另一个实体设为父实体 · Esc 取消') + '</span>';
       } else {
         el.textContent = '链接模式 · 先点击起点，再点击目标 · Esc 取消';
       }
@@ -2501,13 +2704,14 @@
         'text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;fill:#1a1c22;}' +
         '.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}' +
         '.e-line{stroke:#9aa8c9;stroke-width:1.6;fill:none;}' +
-        '.e-line.thick{stroke:#3c4356;stroke-width:2;}' +
+        '.e-line.thick,.e-line.isa{stroke:#2b2720;stroke-width:1.9;fill:none;stroke-linecap:round;stroke-linejoin:round;}' +
         '.e-line.total{stroke:#3c4356;stroke-width:1.6;}' +
         '.e-line.attr{stroke:#8697bd;stroke-width:1.7;}' +
         '.e-line.attr.child{stroke-dasharray:5 4;stroke:#93a3c4;stroke-width:1.6;}' +
-        '.e-line.keychain{stroke:#3b4a6b;stroke-width:2.2;stroke-linecap:round;}' +
-        '.e-keydot{fill:#1a1c22;}' +
-        '.e-isa-tri{fill:#ffffff;stroke:#3c4356;stroke-width:1.8;stroke-linejoin:round;}' +
+        '.e-line.keychain{stroke:#17140f;stroke-width:1.9;stroke-linecap:round;fill:none;}' +
+        '.e-keydot,.e-keycross{fill:#17140f;}' +
+        '.e-keyhit{fill:none;stroke:none;}' +
+        '.e-isa-tri{fill:#ffffff;stroke:#2b2720;stroke-width:1.9;stroke-linejoin:round;}' +
         '.ent-box{fill:#ffffff;stroke:#3c4356;stroke-width:2;}' +
         '.ent-weak{fill:none;stroke:#3c4356;stroke-width:1.4;}' +
         '.rel-dia{fill:#ffffff;stroke:#3c4356;stroke-width:2;stroke-linejoin:round;}' +
@@ -2536,15 +2740,7 @@
         if (ent.weak) {
           parts.push('<rect class="ent-weak" x="' + (x + 4) + '" y="' + (y + 4) + '" width="' + Math.max(8, w - 8) + '" height="' + Math.max(8, h - 8) + '" rx="7" ry="7"/>');
         }
-        const fks = fkEntries(ent).map(fkLabel);
-        const ownKeys = keyNamesOf(ent);
-        const hasSub = fks.length > 0 || ownKeys.length >= 2;
-        const titleY = hasSub ? (y + h / 2 - 7) : (y + h / 2 + 5);
-        parts.push('<text x="' + (x + w / 2) + '" y="' + titleY + '" text-anchor="middle" font-size="13.5" font-weight="700">' + esc(clipLabel(ent.name, 14)) + '</text>');
-        if (hasSub) {
-          const sub = fks.length ? ((ownKeys.length ? 'FK: ' : 'PK: ') + fks.join(' · ')) : ('PK: ' + keySummary(ownKeys));
-          parts.push('<text class="mono" x="' + (x + w / 2) + '" y="' + (y + h / 2 + 13) + '" text-anchor="middle" font-size="10" fill="#525a6b">' + esc(clipLabel(sub, 24)) + '</text>');
-        }
+        parts.push('<text x="' + (x + w / 2) + '" y="' + (y + h / 2 + 5) + '" text-anchor="middle" font-size="13.5" font-weight="700">' + esc(clipLabel(ent.name, 14)) + '</text>');
         parts.push('</g>');
       });
       state.model.relationships.forEach(function (rel) {
@@ -2566,7 +2762,8 @@
         const p = pos[a.id];
         if (!p) return;
         const isWeak = ownerEnt && ownerEnt.weak;
-        const keyCount = ownerKeyStats(rootKind, rootId).total;
+        const extCount = (rootKind === 'entity' && ownerEnt) ? externalIdRelIds(ownerEnt).length : 0;
+        const keyCount = ownerKeyStats(rootKind, rootId).total + extCount;
         const singleKey = a.key && keyCount === 1;
         const whiteKey = a.key && keyCount > 1;
         const r = ownerKind === 'attr' ? 6 : 9;
@@ -2748,7 +2945,7 @@
         } else hideNodeMenu(false);
       }
       if (edgeMenuEl && !edgeMenuEl.hidden && !e.target.closest('#erEdgeMenu, [data-act="edit-card"], .isa-label')) hideEdgeMenu(false);
-      const keyChipEl = e.target.closest('.er-cpk, .er-fk');
+      const keyChipEl = e.target.closest('.er-cpk, .er-fk, .e-keyhit');
       if (keyChipEl && e.button === 0 && !state.linking) {
         return;
       }

@@ -2438,3 +2438,141 @@ html[data-motion="off"] *::after {
   background: var(--ink-2);
   color: #fff;
 }
+
+/* designER: Italian ER chiave composta / chiave esterna & ISA stem notation */
+.edges .e-line.keychain {
+  stroke: var(--ink, #17140f) !important;
+  stroke-width: 1.9 !important;
+  stroke-linecap: round;
+  fill: none;
+}
+.edges .e-keydot,
+.edges .e-keycross {
+  fill: var(--ink, #17140f) !important;
+}
+.edges .e-keyhit {
+  fill: transparent;
+  stroke: none;
+  pointer-events: all;
+  cursor: pointer;
+}
+.edges .e-isa-tri {
+  fill: #fffdf8 !important;
+  stroke: var(--edge-strong) !important;
+  stroke-width: 1.9 !important;
+  stroke-linejoin: round;
+}
+.edges .e-line.isa {
+  stroke: var(--edge-strong) !important;
+  stroke-width: 1.9 !important;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+
+/* translatER: upgraded academic schema & SQL output preview */
+.tr-out-wrap {
+  border-top: 1px solid var(--border);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  max-height: 38%;
+  min-height: 120px;
+}
+.tr-out-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface, #f8fafc);
+}
+.tr-out-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(20, 19, 15, 0.06);
+}
+.tr-out-tab {
+  border: 0;
+  background: transparent;
+  font: 600 11.5px/1 var(--sans);
+  color: var(--muted);
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.tr-out-tab.active {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.tr-out-schema {
+  padding: 12px 18px 18px;
+  overflow: auto;
+  display: grid;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--ink);
+}
+.tr-out-schema.hidden,
+.tr-out-sql.hidden {
+  display: none;
+}
+.tr-out-empty {
+  color: var(--muted);
+}
+.tr-rel-line {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface, #f8fafc);
+  border: 1px solid var(--border);
+  word-break: break-word;
+}
+.tr-rel-name {
+  font-weight: 700;
+  color: var(--ink);
+}
+.tr-rel-p,
+.tr-rel-sep {
+  color: var(--muted);
+}
+.tr-rel-pk {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.6px;
+}
+.tr-rel-fk {
+  color: var(--primary-dark);
+}
+.tr-rel-attr sup {
+  font-size: 9px;
+  font-weight: 700;
+  margin-left: 2px;
+  opacity: 0.8;
+}
+.tr-out-meta {
+  font-size: 11.5px;
+  color: var(--ink-2);
+  padding: 6px 10px;
+  border-left: 2px solid var(--border-strong);
+  display: grid;
+  gap: 3px;
+}
+.tr-out-meta b {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.tr-out-sql {
+  border-top: 0;
+  max-height: none;
+  flex: 1;
+}
