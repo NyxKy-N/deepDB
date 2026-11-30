@@ -230,12 +230,21 @@ textarea:focus{
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ed-accent) 18%, transparent);
 }select{
+  -webkit-appearance: none;
+  -moz-appearance: none;
   appearance: none;
-  padding-right: 28px;
-  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
-  background-position: calc(100% - 15px) 16px, calc(100% - 10px) 16px;
-  background-size: 5px 5px, 5px 5px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  font-weight: 500;
+  line-height: normal;
+  cursor: pointer;
+  padding: 0 32px 0 12px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'><path d='M1 1l4 4 4-4' fill='none' stroke='%2312120e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-position: right 11px center;
+  background-size: 10px 6px;
   background-repeat: no-repeat;
+}select::-ms-expand{
+  display: none;
 }/* ---------- tool chrome ---------- */
 .tool{
   background: var(--ed-bg);
@@ -2575,4 +2584,731 @@ html[data-motion="off"] *::after {
   border-top: 0;
   max-height: none;
   flex: 1;
+}
+
+/* ============================================================
+   m18xxx · ER key-chain polish, translatER academic notation,
+   workspace UI/UX unification (non-home), and motion overhaul
+   ============================================================ */
+
+/* 1. ER FK PK toggle pill & key-hit hover affordance */
+.fk-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fk-row .fk-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fk-pk-toggle {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--muted);
+  font: 700 10px/1 var(--mono);
+  letter-spacing: 0.04em;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px !important;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+.fk-pk-toggle:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.fk-pk-toggle.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink, #fff);
+}
+.edges .e-keyhit:hover {
+  fill: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+/* 2. translatER academic grouped notation tokens */
+.tr-rel-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  margin-left: 1px;
+  text-decoration: none !important;
+  display: inline-block;
+}
+.tr-rel-pk > .tr-rel-tag,
+.tr-rel-pk-grp > .tr-rel-tag {
+  color: var(--ink);
+}
+.tr-rel-fk > .tr-rel-tag,
+.tr-rel-fk-grp > .tr-rel-tag {
+  color: var(--accent);
+}
+.tr-rel-pk-grp {
+  display: inline;
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.tr-rel-pk-grp .tr-rel-attr:not(.tr-rel-pk) {
+  font-weight: 700;
+}
+.tr-rel-fk-grp {
+  display: inline;
+  padding: 1px 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.tr-rel-line:hover {
+  border-color: var(--border-strong);
+}
+.tr-table {
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.tr-table:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 48%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent);
+}
+.tr-out-tab {
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+/* 3. Workspace active tool pill & accessible focus/tactile feedback */
+body:not([data-route="home"]) .dd-nav-pill .ddq-tool.is-active {
+  background: var(--accent-soft) !important;
+  color: var(--accent) !important;
+  font-weight: 700;
+}
+body:not([data-route="home"]) #view:focus:not(:focus-visible) {
+  outline: none;
+}
+:where(body:not([data-route="home"]) a,
+       body:not([data-route="home"]) button,
+       .btn,
+       .tab,
+       .tr-chip,
+       .side-toggle,
+       .dd-file-sum,
+       .icon-btn,
+       .icon-x,
+       .fk-pk-toggle):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(.btn:not(:disabled), .tab, .tr-chip, .side-toggle, .dd-file-sum, .fk-pk-toggle) {
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease, scale 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :where(.btn:not(:disabled), .tab, .tr-chip, .side-toggle, .dd-file-sum, .fk-pk-toggle):active {
+    scale: 0.97;
+  }
+}
+
+/* 4. Custom warm scrollbars in workspace scroll containers (non-home) */
+:where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body) {
+  --scrollbar-thumb: rgba(18, 18, 14, 0.36);
+  --scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+@supports not (scrollbar-color: auto) {
+  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body) {
+    scrollbar-width: auto;
+  }
+  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body)::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body)::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 999px;
+  }
+  :where(.tool-left, .tool-right, .tab-panel, .tr-src-body, .tr-table-list, .tr-out-schema, .tr-out-sql, .dd-menu-panel, .modal-body)::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* 5. Workspace cards, RA palette, noER rows, and About page polish */
+body:not([data-route="home"]) .toast .x {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+  font-size: 12px;
+  line-height: 1;
+  border-radius: 6px;
+}
+body:not([data-route="home"]) .outline-item .del {
+  opacity: 0;
+  transition: opacity 0.14s ease, color 0.14s ease;
+}
+body:not([data-route="home"]) .outline-item:hover .del,
+body:not([data-route="home"]) .outline-item:focus-within .del,
+body:not([data-route="home"]) .outline-item.active .del {
+  opacity: 0.78;
+}
+@media (hover: none) {
+  body:not([data-route="home"]) .outline-item .del {
+    opacity: 0.78;
+  }
+}
+.ra-ops {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.ra-ops .btn {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 0 10px;
+}
+.ra-slot {
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+.ra-slot:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.about-card {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.22s ease, border-color 0.22s ease;
+}
+@media (hover: hover) {
+  .about-card:hover {
+    transform: translateY(-2px);
+    border-color: var(--border-strong);
+    box-shadow: var(--shadow);
+  }
+}
+.about-row {
+  transition: background-color 0.16s ease;
+}
+.about-row:hover {
+  background: color-mix(in srgb, var(--ed-fg) 3%, transparent);
+}
+
+/* 6. WAAPI-owned popovers + unified open/close/switch motion */
+.cpk-pop {
+  will-change: transform, opacity;
+  transition: none !important;
+}
+.dd-menu-bd {
+  transition: opacity 0.2s ease !important;
+}
+.dd-menu-panel {
+  transform: translate(0, -8px) scale(0.95) !important;
+  opacity: 0 !important;
+  transition: transform 0.18s cubic-bezier(0.4, 0, 1, 1), opacity 0.16s ease !important;
+}
+.dd-menu.on .dd-menu-panel {
+  transform: none !important;
+  opacity: 1 !important;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease !important;
+}
+@media (max-width: 700px) {
+  html body .dd-menu:not(.on) .dd-menu-panel {
+    left: 12px !important;
+    right: auto !important;
+    width: calc(100vw - 24px) !important;
+    max-width: calc(100vw - 24px) !important;
+    box-sizing: border-box !important;
+    transform: translateY(-10px) scale(0.97) !important;
+    opacity: 0 !important;
+  }
+  html body .dd-menu.on .dd-menu-panel {
+    transform: none !important;
+    opacity: 1 !important;
+  }
+}
+
+/* Desktop side panel smooth collapse & accordion expand */
+@media (min-width: 1025px) {
+  .tool-body:not(.lb-resizing) {
+    transition: --lbw 0.24s cubic-bezier(0.22, 1, 0.36, 1), --rbw 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .tool-left,
+  .tool-right {
+    transition: opacity 0.2s ease, padding 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .tool-body.lb-collapsed > .tool-left,
+  .tool-body.rb-collapsed > .tool-right {
+    opacity: 0;
+  }
+}
+@media (max-width: 1024px) {
+  .m-acc-body {
+    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .m-acc-head i::before,
+  .m-acc-head i::after {
+    transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+/* Workspace route enter & View Transitions API styling */
+body:not([data-route="home"]) #view.is-entering {
+  animation: ddbWorkspaceIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes ddbWorkspaceIn {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: none;
+  }
+}
+::view-transition-old(ddb-workspace) {
+  animation: ddbVtOut 0.16s cubic-bezier(0.4, 0, 1, 1) both;
+}
+::view-transition-new(ddb-workspace) {
+  animation: ddbVtIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes ddbVtOut {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+@keyframes ddbVtIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+body.lang-switching #view {
+  opacity: 0.72;
+  transition: opacity 0.16s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .about-card,
+  .tool-body,
+  .m-acc-body,
+  .dd-menu-bd,
+  .dd-menu-panel {
+    transition-duration: 0.1s !important;
+  }
+  body:not([data-route="home"]) #view.is-entering {
+    animation-duration: 0.1s;
+    animation-name: ddbVtInSimple;
+  }
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation: none !important;
+  }
+}
+@keyframes ddbVtInSimple {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+html[data-motion="off"] ::view-transition-group(*),
+html[data-motion="off"] ::view-transition-old(*),
+html[data-motion="off"] ::view-transition-new(*) {
+  animation: none !important;
+}
+@media (max-width: 700px) {
+  .tr-pane-head {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .tr-head-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
+
+/* Secret author-avatar triple-click unlock for Translate / Export SQL / SQL DDL */
+html:not([data-sql-unlock="1"]) [data-sql-feature] {
+  display: none !important;
+}
+.about-avatar[data-author-avatar] {
+  cursor: pointer;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.about-avatar[data-author-avatar]:active {
+  transform: scale(0.93);
+}
+
+/* ============================================================
+   m19xxx · Workspace UI/UX Refactor (strictly excludes home #/)
+   - Crisp proportions, harmonized radii, high-clarity hierarchy
+   - Fixes .schema-actions inline wrap, left panel count wrap,
+     desktop toast placement, wrapped PK underline, ER/noER/RA polish
+   ============================================================ */
+
+/* 1. Workspace chrome height & harmonious radii */
+@media (min-width: 701px) {
+  body:not([data-route="home"]) {
+    --header-h: 58px;
+  }
+  body:not([data-route="home"]) .app-header {
+    height: 58px !important;
+    padding: 0 18px !important;
+  }
+  body:not([data-route="home"]) .dd-nav-pill {
+    height: 44px;
+    padding: 0 6px;
+  }
+  body:not([data-route="home"]) .dd-nav-pill .dd-menu-btn {
+    height: 34px;
+  }
+  body:not([data-route="home"]) .dd-nav-pill .dd-dots {
+    width: 28px;
+    height: 28px;
+  }
+  body:not([data-route="home"]) .tool-bar {
+    height: auto !important;
+    min-height: 50px !important;
+    padding: 7px 16px !important;
+    gap: 6px !important;
+    border-radius: 0 !important;
+  }
+  body:not([data-route="home"]) .tool-body {
+    padding: 8px 10px 10px !important;
+    gap: 8px !important;
+    border-radius: 0 !important;
+  }
+}
+
+body:not([data-route="home"]) .tool-left,
+body:not([data-route="home"]) .tool-right,
+body:not([data-route="home"]) .tool-canvas {
+  border-radius: 16px !important;
+}
+body:not([data-route="home"]) .modal,
+body:not([data-route="home"]) .modal-card,
+body:not([data-route="home"]) .dd-menu-panel,
+body:not([data-route="home"]) .dd-file-pop {
+  border-radius: 16px !important;
+}
+body:not([data-route="home"]) .schema-table,
+body:not([data-route="home"]) .tr-table,
+body:not([data-route="home"]) .noer-card,
+body:not([data-route="home"]) .ra-card,
+body:not([data-route="home"]) .about-card,
+body:not([data-route="home"]) .check-item,
+body:not([data-route="home"]) .store-item,
+body:not([data-route="home"]) .tr-out-wrap,
+body:not([data-route="home"]) .insp-section .card {
+  border-radius: 12px !important;
+}
+body:not([data-route="home"]) .btn,
+body:not([data-route="home"]) .tool-bar .btn,
+body:not([data-route="home"]) .tool-left .btn,
+body:not([data-route="home"]) .tool-right .btn,
+body:not([data-route="home"]) .tabbar,
+body:not([data-route="home"]) .tab,
+body:not([data-route="home"]) .tr-chip,
+body:not([data-route="home"]) .field input,
+body:not([data-route="home"]) .field select,
+body:not([data-route="home"]) .insp input,
+body:not([data-route="home"]) .insp select,
+body:not([data-route="home"]) .dd-file-pop .btn,
+body:not([data-route="home"]) .node-menu-item {
+  border-radius: 10px !important;
+}
+body:not([data-route="home"]) .dd-file-sum {
+  border-radius: 999px !important;
+  padding: 0 13px !important;
+}
+
+/* 2. Fix desktop toast position so it never blocks canvas legend or zoom chip */
+@media (min-width: 1025px) {
+  body:not([data-route="home"]) #toastHost.toast-host {
+    top: calc(var(--header-h, 58px) + 56px);
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    justify-items: center;
+    max-width: min(460px, calc(100vw - 40px));
+    pointer-events: none;
+  }
+  body:not([data-route="home"]) #toastHost.toast-host .toast {
+    pointer-events: auto;
+    border-radius: 999px !important;
+    padding: 8px 14px 8px 16px !important;
+    box-shadow: 0 12px 28px rgba(18, 18, 14, 0.16);
+  }
+}
+
+/* 3. Fix left-panel title count clipping & right-panel .schema-actions inline row */
+body:not([data-route="home"]) .tool-left .panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+body:not([data-route="home"]) .tool-left .panel-title .hint {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 11px;
+  font-family: var(--sans);
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+body:not([data-route="home"]) .tool-right .schema-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+body:not([data-route="home"]) .tool-right .schema-actions .btn {
+  width: auto !important;
+  flex: 0 1 auto;
+  justify-content: center;
+  height: 31px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+
+/* 4. ER node, diamond & inspector refinement */
+.er-entity {
+  border-radius: 14px !important;
+  border: 1.8px solid color-mix(in srgb, var(--ink) 74%, transparent) !important;
+  background: #fffdf9 !important;
+  box-shadow: 0 2px 10px rgba(20, 16, 8, 0.06) !important;
+}
+.er-entity.weak {
+  box-shadow: inset 0 0 0 3px #fffdf9, inset 0 0 0 4.4px color-mix(in srgb, var(--ink) 70%, transparent), 0 2px 10px rgba(20, 16, 8, 0.06) !important;
+}
+.er-entity.selected {
+  border-color: var(--accent) !important;
+  background: color-mix(in srgb, var(--accent) 5%, #fffdf9) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), 0 8px 20px rgba(20, 16, 8, 0.08) !important;
+}
+.er-entity-head {
+  padding: 12px 16px !important;
+}
+.er-rel .er-diamond polygon {
+  fill: #fffdf9;
+  stroke: color-mix(in srgb, var(--ink) 78%, transparent);
+  stroke-width: 1.9;
+}
+.er-rel.selected .er-diamond polygon {
+  stroke: var(--accent);
+  fill: color-mix(in srgb, var(--accent) 6%, #fffdf9);
+}
+.edges .e-line {
+  stroke-width: 1.65;
+}
+.edges .e-line.total {
+  stroke: var(--edge-strong) !important;
+  stroke-width: 1.75;
+}
+.er-edge-label .card {
+  border-radius: 999px !important;
+  font-weight: 700;
+  font-size: 10.5px;
+  padding: 2px 7px;
+  box-shadow: 0 1px 4px rgba(18, 18, 14, 0.08);
+}
+
+/* 5. Right inspector tabs & sections cleaner rhythm */
+body:not([data-route="home"]) .tool-right .tabbar {
+  margin: 10px 12px 4px;
+  padding: 3px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent) !important;
+  border: 1px solid var(--ed-line) !important;
+  border-radius: 12px !important;
+  gap: 3px;
+}
+body:not([data-route="home"]) .tool-right .tabbar .tab {
+  height: 30px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 9px !important;
+}
+body:not([data-route="home"]) .tool-right .tabbar .tab.active {
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+body:not([data-route="home"]) .insp-section {
+  padding: 12px 14px;
+}
+body:not([data-route="home"]) .insp-title {
+  margin-bottom: 10px;
+}
+
+/* 6. translatER multi-line PK wrap fix + split workspace polish */
+.tr-chips.is-pk-wrapped .tr-chip.pk {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.8px;
+}
+.tr-table {
+  background: #fffdf9;
+  border: 1px solid var(--ed-line);
+  box-shadow: 0 1px 4px rgba(18, 18, 14, 0.04);
+}
+.tr-table-head {
+  padding-bottom: 6px;
+}
+.tr-src-block {
+  padding: 11px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--ed-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--panel-solid, #fffdf8) 76%, transparent);
+}
+.tr-src-block:last-child {
+  margin-bottom: 0;
+}
+
+/* 7. noER, designQT & About refinements */
+.noer-card {
+  background: #fffdf9 !important;
+  border: 1.5px solid var(--border-strong) !important;
+  box-shadow: 0 4px 14px rgba(18, 18, 14, 0.06) !important;
+}
+.noer-field.nested {
+  margin-left: 12px;
+  padding-left: 10px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.ra-ops .btn {
+  min-height: 34px;
+  background: var(--panel-solid, #fffdf9) !important;
+  border: 1px solid var(--ed-line) !important;
+  font-weight: 500;
+}
+.ra-ops .btn:hover {
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+.ra-card {
+  background: #fffdf9 !important;
+  border: 1.5px solid var(--border-strong) !important;
+}
+.about-hero {
+  padding: 64px 6vw 48px;
+}
+.about-grid {
+  padding-top: 32px;
+}
+
+/* 8. Branded customizable <select> for Chromium 135+ / Electron 45 */
+@supports (appearance: base-select) {
+  body:not([data-route="home"]) select,
+  body:not([data-route="home"]) select::picker(select) {
+    appearance: base-select;
+  }
+  body:not([data-route="home"]) select {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    padding: 0 11px 0 12px;
+    background-image: none !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    font-weight: 500;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  body:not([data-route="home"]) .participant-top select,
+  body:not([data-route="home"]) .attr-row-top .ty {
+    width: auto;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  body:not([data-route="home"]) .participant-card select {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  body:not([data-route="home"]) .fk-add select {
+    height: 34px;
+  }
+  body:not([data-route="home"]) select::picker-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    margin-left: auto;
+    color: var(--muted, #5c5a52);
+    font-size: 10px;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  body:not([data-route="home"]) select:open::picker-icon {
+    transform: rotate(180deg);
+  }
+  body:not([data-route="home"]) select::picker(select) {
+    background: var(--ed-panel-solid, #fbf9f3);
+    color: var(--ed-fg, #12120e);
+    border: 1px solid var(--border-strong, rgba(18, 18, 14, 0.18));
+    border-radius: 12px;
+    padding: 4px;
+    margin-top: 4px;
+    box-shadow: 0 12px 30px rgba(18, 18, 14, 0.14);
+  }
+  body:not([data-route="home"]) select option {
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ed-fg, #12120e);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  body:not([data-route="home"]) select option:hover,
+  body:not([data-route="home"]) select option:focus-visible {
+    background: color-mix(in srgb, var(--accent, #1b18ff) 10%, transparent);
+  }
+  body:not([data-route="home"]) select option:checked {
+    background: color-mix(in srgb, var(--accent, #1b18ff) 12%, transparent);
+    color: var(--accent, #1b18ff);
+    font-weight: 600;
+  }
+  body:not([data-route="home"]) select option::checkmark {
+    color: var(--accent, #1b18ff);
+    font-size: 11px;
+  }
+}
+
+/* Prevent pill-chip attr-row rules from breaking noER structured field cards */
+body:not([data-route="home"]) .insp .attr-row:not([data-attr-id]) {
+  display: grid !important;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+  padding: 9px 10px !important;
+  border-radius: 12px !important;
+  gap: 7px;
+}
+body:not([data-route="home"]) .insp .attr-row:not([data-attr-id])::before {
+  display: none;
+}
+body:not([data-route="home"]) .insp .attr-row:not([data-attr-id]) .attr-row-top {
+  min-width: 0;
+}
+body:not([data-route="home"]) .insp .attr-row:not([data-attr-id]) .attr-row-top .nm {
+  flex: 1 1 88px;
+  width: auto;
+  min-width: 0;
+  height: 34px;
+}
+body:not([data-route="home"]) .insp .attr-row:not([data-attr-id]) .attr-row-top .ty {
+  flex: 1.25 1 112px;
+  min-width: 0;
+  height: 34px;
+  font-size: 12px;
 }

@@ -104,15 +104,34 @@ window.DDB = (function () {
       if (!host) return;
       const el = document.createElement('div');
       el.className = 'toast toast--' + (type || 'info');
-      el.innerHTML = '<span>' + util.esc(msg) + '</span><span class="x">✕</span>';
-      el.querySelector('.x').addEventListener('click', function () { el.remove(); });
+      el.innerHTML = '<span>' + util.esc(msg) + '</span><button type="button" class="x" aria-label="Close">✕</button>';
       host.appendChild(el);
-      setTimeout(function () {
-        el.style.transition = 'opacity .2s, transform .2s';
-        el.style.opacity = '0';
-        el.style.transform = 'translateY(-4px)';
-        setTimeout(function () { el.remove(); }, 220);
-      }, ms || 2600);
+      const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
+      if (!noMotion && el.animate) {
+        el.animate(
+          reduceMotion
+            ? [{ opacity: 0 }, { opacity: 1 }]
+            : [{ opacity: 0, transform: 'translateY(-10px) scale(0.96)' }, { opacity: 1, transform: 'translateY(0) scale(1)' }],
+          { duration: reduceMotion ? 110 : 220, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' }
+        );
+      }
+      let gone = false;
+      function dismiss() {
+        if (gone) return;
+        gone = true;
+        if (noMotion || !el.animate) { el.remove(); return; }
+        const anim = el.animate(
+          reduceMotion
+            ? [{ opacity: 1 }, { opacity: 0 }]
+            : [{ opacity: 1, transform: 'translateY(0) scale(1)' }, { opacity: 0, transform: 'translateY(-6px) scale(0.97)' }],
+          { duration: reduceMotion ? 100 : 160, easing: 'cubic-bezier(.4,0,1,1)', fill: 'both' }
+        );
+        anim.onfinish = function () { el.remove(); };
+        setTimeout(function () { if (el.parentNode) el.remove(); }, 220);
+      }
+      el.querySelector('.x').addEventListener('click', dismiss);
+      setTimeout(dismiss, ms || 2600);
     },
 
     confirm(opts) {
@@ -179,31 +198,30 @@ window.DDB = (function () {
         '</div>';
       host.appendChild(back);
 
-      /* 从触发元素（设置按钮等）非线性放大出来，关闭时原路缩回去 */
+      /* 从触发元素附近轻量弧线入场，关闭时干净收拢淡出 */
       let originRect = null;
       const trigger = o.origin || lastTrigger;
       if (trigger && trigger.getBoundingClientRect) originRect = trigger.getBoundingClientRect();
       else if (!o.origin && lastTriggerRect) originRect = lastTriggerRect;
       const panel = back.querySelector('.modal');
       let closed = false;
-    
-      /* 把“按钮中心 → 弹窗中心”的位移拆成几段：先从按钮里向下掉出来，再滑到中间 */
-      /* 从触发按钮里长出来：中心→中心的弧形路径，全程慢-快-慢 */
-      const EASE = 'cubic-bezier(.45,0,.55,1)';
-      const OPEN_MS = 390;
-      const CLOSE_MS = 390;
+
+      const OPEN_EASE = 'cubic-bezier(.22,1,.36,1)';
+      const CLOSE_EASE = 'cubic-bezier(.4,0,1,1)';
+      const OPEN_MS = 270;
+      const CLOSE_MS = 190;
       function motionVectors() {
-        if (!panel) return { dx: 0, dy: 0, sc: 1, cx: 0, cy: 0 };
+        if (!panel) return { dx: 0, dy: 0, sc: 0.92, cx: 0, cy: 0 };
         const r = panel.getBoundingClientRect();
         const px = r.left + r.width / 2, py = r.top + r.height / 2;
         const ox = originRect ? originRect.left + originRect.width / 2 : px;
-        const oy = originRect ? originRect.top + originRect.height / 2 : py - 80;
-        const dx = ox - px, dy = oy - py;
+        const oy = originRect ? originRect.top + originRect.height / 2 : py - 32;
+        const dx = util.clamp(ox - px, -140, 140);
+        const dy = util.clamp(oy - py, -110, 110);
         const len = Math.sqrt(dx * dx + dy * dy) || 1;
-        const sc = Math.max(0.16, Math.min(0.46, (originRect ? originRect.width : 120) / Math.max(120, r.width)));
-        /* 先从按钮中心往下掉，再滑向屏幕中心 */
-        const bow = Math.max(52, 0.3 * len);
-        return { dx: dx, dy: dy, sc: sc, cx: dx / 2, cy: dy / 2 + bow };
+        const sc = originRect ? Math.max(0.84, Math.min(0.93, originRect.width / Math.max(120, r.width) + 0.6)) : 0.92;
+        const bow = Math.min(26, Math.max(8, 0.14 * len));
+        return { dx: dx, dy: dy, sc: sc, cx: dx * 0.45, cy: dy * 0.45 + bow };
       }
       function frameAt(t, v, dir) {
         const u = 1 - t;
@@ -211,24 +229,25 @@ window.DDB = (function () {
         const y = u * u * v.dy + 2 * u * t * v.cy;
         const k = t * t * (3 - 2 * t);
         const sc = dir > 0 ? v.sc + (1 - v.sc) * k : 1 - (1 - v.sc) * k;
-        const op = dir > 0 ? 0.4 + 0.6 * Math.min(1, t * 1.7) : 1 - k;
+        const op = dir > 0 ? Math.min(1, 0.25 + 0.75 * Math.min(1, t * 1.6)) : Math.max(0, 1 - k * 1.05);
         return { transform: 'translate(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px) scale(' + sc.toFixed(3) + ')', opacity: op };
       }
       function buildFrames(v, dir) {
-        const out = []; const n = 10;
+        const out = []; const n = 8;
         for (let i = 0; i <= n; i++) out.push(frameAt(i / n, v, dir));
         return out;
       }
       function animateIn() {
         if (!panel) return;
-        if (noMotion) return;
+        if (noMotion || !panel.animate) return;
         const v = motionVectors();
         if (reduceMotion) {
-          panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: 'ease-out', fill: 'both' });
+          back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out', fill: 'both' });
+          panel.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out', fill: 'both' });
           return;
         }
-        back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out', fill: 'both' });
-        panel.animate(buildFrames(v, 1), { duration: OPEN_MS, easing: EASE, fill: 'both' });
+        back.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out', fill: 'both' });
+        panel.animate(buildFrames(v, 1), { duration: OPEN_MS, easing: OPEN_EASE, fill: 'both' });
       }
       let finished = false;
       function close() {
@@ -242,27 +261,22 @@ window.DDB = (function () {
           if (o.onDismiss) o.onDismiss();
           document.dispatchEvent(new CustomEvent('ddb:modal-close'));
         };
-        if (!panel) { finish(); return; }
-        if (noMotion) { finish(); return; }
+        if (!panel || noMotion || !panel.animate) { finish(); return; }
         if (reduceMotion) {
-          panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 140, easing: 'ease-in', fill: 'both' });
-          setTimeout(finish, 160);
+          back.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'both' });
+          const rAnim = panel.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 110, easing: 'ease-in', fill: 'both' });
+          rAnim.onfinish = finish;
+          setTimeout(finish, 140);
           return;
         }
         const v = motionVectors();
-        const frames = buildFrames(v, 1).reverse();
-        frames.forEach(function (f) { delete f.opacity; });
-        /* 透明度单独走一个线性轨迹：在 58% 之前几乎不透明，最后 40% 才慢慢淡出 */
-        back.animate([{ opacity: 1 }, { opacity: 0 }], { duration: CLOSE_MS, easing: 'ease-in', fill: 'both' });
-        /* 回收时的淡出：等回收运动走到第 390ms 时开始，到 480ms 完全透明 */
-        panel.animate([
-          { opacity: 1 },
-          { opacity: 0 }
-        ], { duration: CLOSE_MS - 300, delay: 300, easing: 'linear', fill: 'both' });
-        const anim = panel.animate(frames, { duration: CLOSE_MS, easing: EASE, fill: 'both' });
+        const closeStart = { transform: 'translate(0px,0px) scale(1)', opacity: 1 };
+        const closeEnd = { transform: 'translate(' + (v.dx * 0.25).toFixed(1) + 'px,' + (v.dy * 0.25).toFixed(1) + 'px) scale(0.94)', opacity: 0 };
+        back.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 170, easing: 'ease-in', fill: 'both' });
+        const anim = panel.animate([closeStart, closeEnd], { duration: CLOSE_MS, easing: CLOSE_EASE, fill: 'both' });
         anim.onfinish = finish;
         anim.oncancel = finish;
-        setTimeout(finish, CLOSE_MS + 140);
+        setTimeout(finish, CLOSE_MS + 60);
       }
       function onKey(e) { if (e.key === 'Escape') close(); }
       document.addEventListener('keydown', onKey);
@@ -280,13 +294,14 @@ window.DDB = (function () {
     }
   };
 
-  /* m13662: anchor-origin pop animation shared by secondary menus */
-  const POP_EASE = 'cubic-bezier(.45,0,.55,1)';
+  /* m13662+: asymmetric anchor-origin pop animation shared by secondary menus */
+  const POP_OPEN_EASE = 'cubic-bezier(.22,1,.36,1)';
+  const POP_CLOSE_EASE = 'cubic-bezier(.4,0,1,1)';
   ui.popFrom = function (el, anchor, mode, done, opts) {
     if (!el) { if (done) done(); return; }
     var o = opts || {};
     if (el._popAnim) { try { el._popAnim.cancel(); } catch (e) {} el._popAnim = null; }
-    if (document.documentElement.getAttribute('data-motion') === 'off') {
+    if (document.documentElement.getAttribute('data-motion') === 'off' || !el.animate) {
       el.style.transformOrigin = ''; el.style.transform = ''; el.style.opacity = '';
       if (done) done();
       return;
@@ -303,18 +318,21 @@ window.DDB = (function () {
     }
     var ox = rect.width ? Math.max(0, Math.min(100, ((ax - rect.left) / rect.width) * 100)) : 50;
     var oy = rect.height ? Math.max(0, Math.min(100, ((ay - rect.top) / rect.height) * 100)) : 0;
-    var dx = ax - (rect.left + rect.width * ox / 100);
-    var dy = ay - (rect.top + rect.height * oy / 100);
-    var scale = typeof o.scale === 'number' ? o.scale : 0.86;
-    var shift = typeof o.shift === 'number' ? o.shift : 0.55;
-    var dur = reduce ? 100 : (mode === 'open' ? (o.open || 240) : (o.close || 200));
+    var rawDx = ax - (rect.left + rect.width * ox / 100);
+    var rawDy = ay - (rect.top + rect.height * oy / 100);
+    var shift = typeof o.shift === 'number' ? o.shift : 0.28;
+    var dx = util.clamp(rawDx * shift, -18, 18);
+    var dy = util.clamp(rawDy * shift, -18, 18);
+    var scale = typeof o.scale === 'number' ? Math.max(0.84, o.scale) : 0.92;
+    var dur = reduce ? 90 : (mode === 'open' ? (o.open || 200) : (o.close || 145));
+    var easing = mode === 'open' ? POP_OPEN_EASE : POP_CLOSE_EASE;
     el.style.transformOrigin = ox + '% ' + oy + '%';
-    var start = 'translate(' + (dx * shift).toFixed(2) + 'px,' + (dy * shift).toFixed(2) + 'px) scale(' + scale + ')';
+    var start = reduce ? 'translate(0,0) scale(1)' : ('translate(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px) scale(' + scale + ')');
     var frames = mode === 'open'
       ? [{ opacity: 0, transform: start }, { opacity: 1, transform: 'translate(0,0) scale(1)' }]
       : [{ opacity: 1, transform: 'translate(0,0) scale(1)' }, { opacity: 0, transform: start }];
     var anim;
-    try { anim = el.animate(frames, { duration: dur, easing: POP_EASE, fill: 'both' }); }
+    try { anim = el.animate(frames, { duration: dur, easing: easing, fill: 'both' }); }
     catch (err) { if (done) done(); return; }
     el._popAnim = anim;
     var settled = false;
@@ -328,6 +346,27 @@ window.DDB = (function () {
     };
     if (anim.finished && anim.finished.then) anim.finished.then(finish, finish);
     else setTimeout(finish, dur + 20);
+  };
+
+  ui.switchPanel = function (panels, activeEl) {
+    (panels || []).forEach(function (el) {
+      if (!el) return;
+      if (el._switchAnim) { try { el._switchAnim.cancel(); } catch (e) {} el._switchAnim = null; }
+      el.classList.toggle('hidden', el !== activeEl);
+    });
+    if (!activeEl || !activeEl.animate) return;
+    if (document.documentElement.getAttribute('data-motion') === 'off') return;
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var anim = activeEl.animate(
+      reduce
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      { duration: reduce ? 100 : 180, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' }
+    );
+    activeEl._switchAnim = anim;
+    if (anim.finished && anim.finished.then) {
+      anim.finished.then(function () { if (activeEl._switchAnim === anim) activeEl._switchAnim = null; }, function () {});
+    }
   };
 
   /* ---------------- store ---------------- */
@@ -524,6 +563,24 @@ window.DDB = (function () {
     io.copy(pre.textContent).then(function (ok) { ui.toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择', ok ? 'ok' : 'err'); });
   });
 
+  const SQL_UNLOCK_KEY = 'designerdb:v1:devsql';
+  function sqlUnlocked() {
+    try {
+      return document.documentElement.getAttribute('data-sql-unlock') === '1' ||
+        localStorage.getItem(SQL_UNLOCK_KEY) === '1';
+    } catch (e) {
+      return document.documentElement.getAttribute('data-sql-unlock') === '1';
+    }
+  }
+  function setSqlUnlocked(on) {
+    const val = !!on;
+    document.documentElement.setAttribute('data-sql-unlock', val ? '1' : '0');
+    try { localStorage.setItem(SQL_UNLOCK_KEY, val ? '1' : '0'); } catch (e) {}
+    try { window.dispatchEvent(new CustomEvent('ddb:sql-unlock', { detail: { unlocked: val } })); } catch (e) {}
+    return val;
+  }
+  if (sqlUnlocked()) document.documentElement.setAttribute('data-sql-unlock', '1');
+
   return {
     util: util,
     ui: ui,
@@ -532,6 +589,8 @@ window.DDB = (function () {
     io: io,
 
     keys: KEYS,
+    sqlUnlocked: sqlUnlocked,
+    setSqlUnlocked: setSqlUnlocked,
     createHistory: createHistory,
     registerTool: registerTool,
     tools: {}

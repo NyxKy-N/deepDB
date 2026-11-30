@@ -146,12 +146,16 @@
       '<div class="tool">',
       '  <div class="tool-bar">',
       '    <div class="tool-title"><b>noER</b><span class="tool-mode">DOCUMENTS</span></div>',
-      '    <button class="btn btn--sm" data-act="new" title="新建空白文档模型">新建</button>',
-      '    <button class="btn btn--sm" data-act="sample" title="载入示例：电商文档模型">示例</button>',
-      '    <button class="btn btn--sm" data-act="save" title="保存到浏览器 (Ctrl+S)">保存</button>',
-      '    <button class="btn btn--sm" data-act="open">打开</button>',
-      '    <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出</button>',
-      '    <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>',
+      '    <details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>',
+      '      <div class="dd-file-pop">',
+      '        <button class="btn btn--sm" data-act="new" title="新建空白文档模型">新建</button>',
+      '        <button class="btn btn--sm" data-act="sample" title="载入示例：电商文档模型">示例</button>',
+      '        <button class="btn btn--sm" data-act="save" title="保存到浏览器 (Ctrl+S)">保存</button>',
+      '        <button class="btn btn--sm" data-act="open">打开</button>',
+      '        <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>',
+      '        <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>',
+      '      </div>',
+      '    </details>',
       '    <span class="sep"></span>',
       '    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>',
       '    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>',
@@ -489,6 +493,18 @@
           '</div>';
       }).join('');
     }
+    function setTab(name) {
+      if (state.tab === name) return;
+      state.tab = name;
+      root.querySelectorAll('.tab').forEach(function (t) { t.classList.toggle('active', t.getAttribute('data-tab') === state.tab); });
+      const pInsp = $('#noerTabInsp'), pChecks = $('#noerTabChecks');
+      const target = name === 'checks' ? pChecks : pInsp;
+      if (ui.switchPanel) ui.switchPanel([pInsp, pChecks], target);
+      else {
+        if (pInsp) pInsp.classList.toggle('hidden', name !== 'insp');
+        if (pChecks) pChecks.classList.toggle('hidden', name !== 'checks');
+      }
+    }
     function updateToolbar() {
       root.querySelectorAll('[data-act="undo"]').forEach(function (b) { b.disabled = !history.canUndo(); b.style.opacity = history.canUndo() ? '' : '.45'; });
       root.querySelectorAll('[data-act="redo"]').forEach(function (b) { b.disabled = !history.canRedo(); b.style.opacity = history.canRedo() ? '' : '.45'; });
@@ -776,11 +792,58 @@
     }
     function autoLayout() {
       const cs = state.model.collections;
-      const cols = Math.max(1, Math.ceil(Math.sqrt(cs.length)));
-      const cw = 300, ch = 240;
-      cs.forEach(function (c, i) {
-        c.x = 40 + (i % cols) * cw;
-        c.y = 40 + Math.floor(i / cols) * ch;
+      if (!cs.length) return;
+      renderNodes();
+      const byId = {};
+      const adj = {};
+      cs.forEach(function (c) {
+        const g = geo[c.id] || { w: 250, h: 140 };
+        byId[c.id] = { w: g.w, h: g.h };
+        adj[c.id] = [];
+      });
+      allRefs().forEach(function (r) {
+        if (!r.target || !byId[r.cid] || !byId[r.target] || r.cid === r.target) return;
+        if (adj[r.cid].indexOf(r.target) < 0) adj[r.cid].push(r.target);
+        if (adj[r.target].indexOf(r.cid) < 0) adj[r.target].push(r.cid);
+      });
+      const level = {};
+      cs.forEach(function (c) {
+        if (level[c.id] != null) return;
+        level[c.id] = 0;
+        const q = [c.id];
+        for (let i = 0; i < q.length; i += 1) {
+          const id = q[i];
+          (adj[id] || []).forEach(function (n) {
+            if (level[n] == null) { level[n] = level[id] + 1; q.push(n); }
+          });
+        }
+      });
+      const cols = [];
+      cs.forEach(function (c) {
+        const d = level[c.id] || 0;
+        (cols[d] = cols[d] || []).push(c);
+      });
+      // Re-chunk if single disconnected row gets too wide
+      if (cols.length === 1 && cs.length > 3) {
+        const perCol = Math.max(2, Math.ceil(Math.sqrt(cs.length)));
+        cols.length = 0;
+        cs.forEach(function (c, i) {
+          const ci = Math.floor(i / perCol);
+          (cols[ci] = cols[ci] || []).push(c);
+        });
+      }
+      let cursorX = 60;
+      const COL_GAP = 104, ROW_GAP = 68;
+      cols.forEach(function (list) {
+        if (!list || !list.length) return;
+        const colW = list.reduce(function (m, c) { return Math.max(m, byId[c.id].w); }, 240);
+        let cursorY = 60;
+        list.forEach(function (c) {
+          c.x = Math.round(cursorX);
+          c.y = Math.round(cursorY);
+          cursorY += byId[c.id].h + ROW_GAP;
+        });
+        cursorX += colW + COL_GAP;
       });
       pushNow();
       refresh();
@@ -971,8 +1034,7 @@
     root.addEventListener('click', function (e) {
       const tab = util.closest(e.target, '[data-tab]');
       if (tab && root.contains(tab)) {
-        state.tab = tab.getAttribute('data-tab');
-        updateToolbar();
+        setTab(tab.getAttribute('data-tab'));
         return;
       }
       const bindEl = util.closest(e.target, '[data-bind]');

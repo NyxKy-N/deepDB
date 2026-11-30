@@ -212,14 +212,19 @@
       '<div class="tool">',
       '  <div class="tool-bar">',
       '    <div class="tool-title"><b>designQT</b><span class="tool-mode">basic · 关系代数</span></div>',
+      '    <details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>',
+      '      <div class="dd-file-pop">',
+      '        <button class="btn btn--sm" data-act="new">新建</button>',
+      '        <button class="btn btn--sm" data-act="sample">示例</button>',
+      '        <button class="btn btn--sm" data-act="save">保存</button>',
+      '        <button class="btn btn--sm" data-act="open">打开</button>',
+      '        <button class="btn btn--sm" data-act="export-json" title="导出为 .json 文件">导出 JSON</button>',
+      '        <button class="btn btn--sm" data-act="import-json" title="从 .json 文件导入">导入</button>',
+      '      </div>',
+      '    </details>',
       '    <span class="sep"></span>',
-      '    <button class="btn btn--sm" data-act="new">新建</button>',
-      '    <button class="btn btn--sm" data-act="sample">示例</button>',
-      '    <button class="btn btn--sm" data-act="save">保存</button>',
-      '    <button class="btn btn--sm" data-act="open">打开</button>',
-      '    <span class="sep"></span>',
-      '    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">撤销</button>',
-      '    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">重做</button>',
+      '    <button class="btn btn--sm" data-act="undo" title="撤销 (Ctrl+Z)">↶</button>',
+      '    <button class="btn btn--sm" data-act="redo" title="重做 (Ctrl+Y)">↷</button>',
       '    <span class="sep"></span>',
       '    <button class="btn btn--sm" data-act="layout">自动布局</button>',
       '    <span class="spacer"></span>',
@@ -647,6 +652,18 @@
         '</div>';
     }
 
+    function setTab(name) {
+      const prev = state.tab;
+      state.tab = name;
+      root.querySelectorAll('[data-tab]').forEach(function (b) {
+        b.classList.toggle('active', b.getAttribute('data-tab') === state.tab);
+      });
+      const ids = { insp: '#raTabInsp', checks: '#raTabChecks', expr: '#raTabExpr' };
+      const panels = Object.keys(ids).map(function (k) { return $(ids[k]); });
+      const active = $(ids[name]);
+      if (prev !== name && ui.switchPanel) ui.switchPanel(panels, active);
+      else panels.forEach(function (el) { if (el) el.classList.toggle('hidden', el !== active); });
+    }
     function updateToolbar() {
       const u = root.querySelector('[data-act="undo"]');
       const r = root.querySelector('[data-act="redo"]');
@@ -848,7 +865,13 @@
         case 'open': return open();
         case 'undo': return undo();
         case 'redo': return redo();
-        case 'layout': refresh(); fitView(); return;
+        case 'layout':
+          everyNode(state.model.root, function (n) { n.ox = 0; n.oy = 0; });
+          pushNow();
+          refresh();
+          fitView();
+          ui.toast('已重新排布', 'ok');
+          return;
         case 'add-op': return addOp(el.getAttribute('data-kind'));
         case 'delete-node': return deleteNode(el.getAttribute('data-id'));
         case 'locate': {
@@ -871,7 +894,7 @@
         case 'zoom-in': zoomAt(canvasEl.clientWidth / 2, canvasEl.clientHeight / 2, 1.18); return;
         case 'zoom-out': zoomAt(canvasEl.clientWidth / 2, canvasEl.clientHeight / 2, 1 / 1.18); return;
         case 'zoom-fit': return fitView();
-        case 'gen': state.tab = 'expr'; updateToolbar(); renderExpr(); ui.toast('已生成关系代数表达式', 'ok'); return;
+        case 'gen': setTab('expr'); renderExpr(); ui.toast('已生成关系代数表达式', 'ok'); return;
         case 'copy-expr': return copyExpr(el);
         case 'export-json': return exportJSON();
         case 'import-json': return importJSON();
@@ -910,10 +933,10 @@
     root.addEventListener('click', function (e) {
       const tab = util.closest(e.target, '[data-tab]');
       if (tab && root.contains(tab)) {
-        state.tab = tab.getAttribute('data-tab');
-        updateToolbar();
-        refresh();
-        if (state.tab === 'checks' || state.tab === 'expr') { renderChecks(); renderExpr(); }
+        const name = tab.getAttribute('data-tab');
+        if (name === 'checks') renderChecks();
+        else if (name === 'expr') renderExpr();
+        setTab(name);
         return;
       }
       const bindEl = util.closest(e.target, '[data-bind]');

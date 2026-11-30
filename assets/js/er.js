@@ -175,7 +175,8 @@
               id: f.id || uid('fk'),
               refEntityId: f.refEntityId || '',
               refAttrId: f.refAttrId || '',
-              relId: f.relId || ''
+              relId: f.relId || '',
+              inPk: typeof f.inPk === 'boolean' ? f.inPk : null
             };
           })
         };
@@ -381,8 +382,8 @@
     const hintEl = $('#erHint');
     const menuEl = $('#erMenu');
     const edgeMenuEl = $('#erEdgeMenu');
-    const EDGE_POP = { scale: 0.16, shift: 1, open: 220, close: 180 };
-    const CPK_POP = { scale: 0.18, shift: 1, open: 240, close: 180 };
+    const EDGE_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
+    const CPK_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
     let menuCloseTimer = 0;
     let edgeCloseTimer = 0;
 
@@ -624,13 +625,18 @@
     function fkLabel(e) {
       return e.target.name + '.' + e.ref.name;
     }
-    /* 外部标识关系（外键 / 弱实体标识关系）：用于画布上绘制 chiave esterna / chiave composta */
+    function fkIsIdentifying(ent, fk) {
+      if (!fk) return false;
+      if (typeof fk.inPk === 'boolean') return fk.inPk;
+      return ent ? keyAttrList(ent).length === 0 : false;
+    }
+    /* 外部标识关系（标识外键 / 弱实体标识关系）：用于画布上绘制 chiave esterna / chiave composta */
     function externalIdRelIds(ent) {
       if (!ent) return [];
       const byRel = {};
       const order = [];
       fkEntries(ent).forEach(function (e) {
-        if (!e.rel) return;
+        if (!e.rel || !fkIsIdentifying(ent, e.fk)) return;
         if (!byRel[e.rel.id]) {
           byRel[e.rel.id] = { relId: e.rel.id, rel: e.rel, labels: [] };
           order.push(byRel[e.rel.id]);
@@ -786,13 +792,15 @@
       let body = '';
       if (list.length) {
         body += '<div class="fk-list">' + list.map(function (e) {
+          const isPk = fkIsIdentifying(ent, e.fk);
           return '<div class="fk-row">' +
             '<span class="fk-name" title="外键 ' + esc(fkLabel(e)) + '">' + esc(e.ref.name) + ' → ' + esc(fkLabel(e)) + '</span>' +
+            '<button type="button" class="fk-pk-toggle' + (isPk ? ' on' : '') + '" title="切换是否参与实体主键 / 复合标识 (PK)" aria-pressed="' + (isPk ? 'true' : 'false') + '" data-act="toggle-fk-pk" data-entity-id="' + ent.id + '" data-fk-id="' + e.fk.id + '">PK</button>' +
             '<button class="icon-x" title="删除外键" data-act="del-fk" data-entity-id="' + ent.id + '" data-fk-id="' + e.fk.id + '">✕</button>' +
             '</div>';
         }).join('') + '</div>';
       } else {
-        body += '<div class="hint">还没有外键。外键会显示在实体框里。</div>';
+        body += '<div class="hint">还没有外键。添加后可标记为外部标识（PK），在画布中显示外键标识符号。</div>';
       }
       if (cands.length) {
         body += '<div class="fk-add">' +
@@ -954,11 +962,77 @@
       const m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(el.style.transform || '');
       return { x: num(m, 1) + el.offsetWidth / 2, y: num(m, 2) + el.offsetHeight / 2 };
     }
+    function edgeAnglesByOwner(geo) {
+      const map = {};
+      function addAngle(id, ang) {
+        if (!id || !isFinite(ang)) return;
+        (map[id] = map[id] || []).push(ang);
+      }
+      state.model.relationships.forEach(function (rel) {
+        const rg = geo[rel.id];
+        if (!rg) return;
+        (rel.participants || []).forEach(function (p) {
+          const eg = geo[p.entityId];
+          if (!eg) return;
+          addAngle(p.entityId, Math.atan2(rg.y - eg.y, rg.x - eg.x));
+          addAngle(rel.id, Math.atan2(eg.y - rg.y, eg.x - rg.x));
+        });
+      });
+      state.model.isas.forEach(function (isa) {
+        const pg = isa.parentId && geo[isa.parentId];
+        if (!pg) return;
+        const kids = (isa.childIds || []).map(function (cid) { return { cid: cid, g: geo[cid] }; }).filter(function (k) { return k.g; });
+        if (!kids.length) return;
+        let vx = 0, vy = 0;
+        kids.forEach(function (k) { vx += k.g.x - pg.x; vy += k.g.y - pg.y; });
+        addAngle(isa.parentId, Math.atan2(vy, vx));
+        kids.forEach(function (k) { addAngle(k.cid, Math.atan2(pg.y - k.g.y, pg.x - k.g.x)); });
+      });
+      return map;
+    }
+    function angDiff(a, b) {
+      let d = Math.abs(a - b) % (Math.PI * 2);
+      return d > Math.PI ? Math.PI * 2 - d : d;
+    }
+    function pickOpenSectorAngles(n, blocked, rx, ry) {
+      if (!n) return [];
+      const SAMPLES = 48;
+      const cands = [];
+      for (let s = 0; s < SAMPLES; s += 1) {
+        const ang = -Math.PI / 2 + (s * Math.PI * 2) / SAMPLES;
+        let minBlock = Math.PI;
+        for (let b = 0; b < blocked.length; b += 1) {
+          minBlock = Math.min(minBlock, angDiff(ang, blocked[b]));
+        }
+        // Mild bias for cardinal top/bottom/side positions over corners
+        const cardBias = 0.08 * (Math.cos(ang * 2) * Math.cos(ang * 2) - 0.5);
+        cands.push({ ang: ang, blockScore: minBlock, bias: cardBias });
+      }
+      const chosen = [];
+      for (let i = 0; i < n; i += 1) {
+        let best = null, bestScore = -1e9;
+        for (let j = 0; j < cands.length; j += 1) {
+          const c = cands[j];
+          let minSelf = Math.PI;
+          for (let k = 0; k < chosen.length; k += 1) {
+            minSelf = Math.min(minSelf, angDiff(c.ang, chosen[k]));
+          }
+          const blockPenalty = c.blockScore < 0.44 ? -500 * (0.44 - c.blockScore) : Math.min(c.blockScore, 1.05) * 4;
+          const arcDist = chosen.length ? minSelf * 10 : 0;
+          const score = blockPenalty + arcDist + c.bias;
+          if (score > bestScore) { bestScore = score; best = c.ang; }
+        }
+        chosen.push(best != null ? best : (-Math.PI / 2 + (i * Math.PI * 2) / n));
+      }
+      chosen.sort(function (a, b) { return a - b; });
+      return chosen;
+    }
     function layoutAttrs(preGeo) {
       const pos = {};
       const geo = preGeo || computeGeo();
       const els = Array.prototype.slice.call(attrNodesEl.querySelectorAll('[data-attr-node]'));
       if (!els.length) return pos;
+      const blockedById = edgeAnglesByOwner(geo);
       const groups = {};
       els.forEach(function (el) {
         const k = el.getAttribute('data-owner-kind') + ':' + el.getAttribute('data-owner-id');
@@ -981,17 +1055,19 @@
         const halfW = (owner.w || 18) / 2;
         const halfH = (owner.h || 18) / 2;
         const n = list.length;
-        const step = (Math.PI * 2) / n;
-        const start = -Math.PI / 2 + (n % 2 === 0 ? step / 2 : 0);
         const baseRx = halfW + (isAttrOwner ? 30 : 54);
         const baseRy = halfH + (isAttrOwner ? 26 : 46);
-        const need = n * 80;
+        const need = n * 84;
         const perimeter = Math.PI * (baseRx + baseRy);
         const scale = Math.max(1, need / perimeter);
+        const blocked = !isAttrOwner ? (blockedById[id] || []) : [];
+        const edgeSig = blocked.map(function (a) { return Math.round(a * 4); }).sort().join(',');
         const sig = list.map(function (el) { return el.getAttribute('data-attr-id'); }).join(',') +
-          '|' + Math.round(owner.w) + 'x' + Math.round(owner.h) + '|' + (scale > 1 ? scale.toFixed(2) : '1');
+          '|' + Math.round(owner.w) + 'x' + Math.round(owner.h) + '|' + (scale > 1 ? scale.toFixed(2) : '1') + '|' + edgeSig;
         let cache = attrLayoutCache[k];
         if (!cache || cache.sig !== sig) cache = attrLayoutCache[k] = { sig: sig, map: {} };
+        const openAngles = !isAttrOwner ? pickOpenSectorAngles(n, blocked, baseRx * scale, baseRy * scale) : [];
+        const autoRecs = [];
         list.forEach(function (el, i) {
           const attrId = el.getAttribute('data-attr-id');
           const a = findAttrModel(attrId);
@@ -1021,15 +1097,40 @@
             cy = owner.y + oy * dist + py * side;
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           } else {
-            const ang = start + i * step;
+            const ang = openAngles[i] != null ? openAngles[i] : (-Math.PI / 2 + (i * Math.PI * 2) / n);
             cx = owner.x + Math.cos(ang) * baseRx * scale;
             cy = owner.y + Math.sin(ang) * baseRy * scale;
             cache.map[attrId] = { dx: cx - owner.x, dy: cy - owner.y };
           }
-          const rec = { ntype: 'attr', x: cx, y: cy, w: w, h: isAttrOwner ? 12 : 18, comp: comp, manual: manual, attrId: attrId, el: el };
+          const rec = { ntype: 'attr', x: cx, y: cy, w: w, h: isAttrOwner ? 12 : 18, comp: comp, manual: manual, attrId: attrId, el: el, model: a };
           pos[attrId] = rec;
           placed[attrId] = rec;
+          if (!manual && !isAttrOwner) autoRecs.push(rec);
         });
+        /* Sibling repulsion for auto-placed attributes so text pills never collide */
+        if (autoRecs.length > 1) {
+          for (let pass = 0; pass < 4; pass += 1) {
+            for (let i = 0; i < autoRecs.length; i += 1) {
+              for (let j = i + 1; j < autoRecs.length; j += 1) {
+                const A = autoRecs[i], B = autoRecs[j];
+                const minDx = Math.max(54, ((A.model ? A.model.name.length : 5) + (B.model ? B.model.name.length : 5)) * 3.8 + 26);
+                const minDy = 30;
+                const dx = B.x - A.x, dy = B.y - A.y;
+                if (Math.abs(dx) < minDx && Math.abs(dy) < minDy) {
+                  const pushY = (minDy - Math.abs(dy)) * 0.48 * (dy >= 0 ? 1 : -1 || 1);
+                  const pushX = (minDx - Math.abs(dx)) * 0.28 * (dx >= 0 ? 1 : -1 || 1);
+                  if (Math.abs(dy) / minDy >= Math.abs(dx) / minDx) {
+                    A.y -= pushY; B.y += pushY;
+                  } else {
+                    A.x -= pushX; B.x += pushX;
+                  }
+                  cache.map[A.attrId] = { dx: A.x - owner.x, dy: A.y - owner.y };
+                  cache.map[B.attrId] = { dx: B.x - owner.x, dy: B.y - owner.y };
+                }
+              }
+            }
+          }
+        }
       });
       Object.keys(placed).forEach(function (attrId) {
         const rec = placed[attrId];
@@ -1069,10 +1170,28 @@
       const len = Math.hypot(dx, dy) || 1;
       const ux = dx / len, uy = dy / len;
       let t;
-      if (shape.ntype === 'entity') t = 1 / (Math.abs(ux) / (shape.w / 2 + 2) + Math.abs(uy) / (shape.h / 2 + 2));
-      else if (shape.ntype === 'relationship') t = 1 / (Math.abs(ux) / ((shape.w || 160) / 2) + Math.abs(uy) / ((shape.h || 92) / 2));
-      else if (shape.ntype === 'attr') t = 1 / (Math.abs(ux) / ((shape.w || 18) / 2) + Math.abs(uy) / ((shape.h || 18) / 2));
-      else t = 30;
+      if (shape.ntype === 'entity') {
+        const hw = (shape.w || 160) / 2 + 1;
+        const hh = (shape.h || 64) / 2 + 1;
+        const cr = Math.min(14, hw * 0.45, hh * 0.45);
+        const ax = Math.abs(ux), ay = Math.abs(uy);
+        let tb = Math.min(ax > 1e-6 ? hw / ax : Infinity, ay > 1e-6 ? hh / ay : Infinity);
+        const px = ax * tb, py = ay * tb;
+        const ix = hw - cr, iy = hh - cr;
+        if (cr > 1 && px > ix && py > iy) {
+          const dot = ax * ix + ay * iy;
+          const disc = dot * dot - (ix * ix + iy * iy - cr * cr);
+          if (disc >= 0) tb = dot + Math.sqrt(disc);
+        }
+        t = tb;
+      } else if (shape.ntype === 'relationship') {
+        t = 1 / (Math.abs(ux) / ((shape.w || 160) / 2) + Math.abs(uy) / ((shape.h || 92) / 2));
+      } else if (shape.ntype === 'attr') {
+        const hw = (shape.w || 18) / 2, hh = (shape.h || 18) / 2;
+        t = 1 / (Math.hypot(ux / hw, uy / hh) || 1);
+      } else {
+        t = 30;
+      }
       t = Math.min(t, len);
       return { x: from.x + ux * t, y: from.y + uy * t, ux: ux, uy: uy };
     }
@@ -1143,26 +1262,14 @@
         const len = Math.hypot(dx, dy) || 1;
         const nx = -dy / len, ny = dx / len;
         if (!curveOffset) {
-          if (!double) {
-            edgesEl.appendChild(svgLine(pa.x, pa.y, pb.x, pb.y, ''));
-          } else {
-            const off = 2.2;
-            edgesEl.appendChild(svgLine(pa.x + nx * off, pa.y + ny * off, pb.x + nx * off, pb.y + ny * off, 'total'));
-            edgesEl.appendChild(svgLine(pa.x - nx * off, pa.y - ny * off, pb.x - nx * off, pb.y - ny * off, 'total'));
-          }
+          edgesEl.appendChild(svgLine(pa.x, pa.y, pb.x, pb.y, double ? 'total' : ''));
           const t = 0.58;
           const mx = pa.x + dx * t, my = pa.y + dy * t;
-          return { x: mx + nx * 13, y: my + ny * 13, ctrl: null };
+          return { x: mx + nx * 14, y: my + ny * 14, ctrl: null };
         }
         const cx = (pa.x + pb.x) / 2 + nx * curveOffset;
         const cy = (pa.y + pb.y) / 2 + ny * curveOffset;
-        if (!double) {
-          edgesEl.appendChild(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, ''));
-        } else {
-          const off = 2.2;
-          edgesEl.appendChild(svgCurve(pa.x + nx * off, pa.y + ny * off, cx + nx * off, cy + ny * off, pb.x + nx * off, pb.y + ny * off, 'total'));
-          edgesEl.appendChild(svgCurve(pa.x - nx * off, pa.y - ny * off, cx - nx * off, cy - ny * off, pb.x - nx * off, pb.y - ny * off, 'total'));
-        }
+        edgesEl.appendChild(svgCurve(pa.x, pa.y, cx, cy, pb.x, pb.y, double ? 'total' : ''));
         const t = 0.5, mt = 0.5;
         const qx = mt * mt * pa.x + 2 * mt * t * cx + t * t * pb.x;
         const qy = mt * mt * pa.y + 2 * mt * t * cy + t * t * pb.y;
@@ -1187,12 +1294,44 @@
           const lbl = drawRelationLink(pa, pb, p.min >= 1, curveOffset);
           addCardLabel(lbl.x, lbl.y, '(' + p.min + ',' + p.max + ')', p.min >= 1, rel.id, p.id, p.role);
           const stemKey = rel.id + ':' + p.entityId;
-          if (!relStems[stemKey]) {
-            relStems[stemKey] = { pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl };
-          }
+          if (!relStems[stemKey]) relStems[stemKey] = [];
+          relStems[stemKey].push({ pb: pb, pa: pa, ctrl: lbl.ctrl, lbl: lbl });
         });
       });
       // chiave composta（多键弧线 + 交叉小圆点 + 端头实心黑圆）与 chiave esterna（外部标识横杠 + 实心黑圆）
+      function sampleRelStem(rs, targetDist) {
+        if (!rs.ctrl) {
+          const dx = rs.pa.x - rs.pb.x, dy = rs.pa.y - rs.pb.y;
+          const fullLen = Math.hypot(dx, dy) || 1;
+          const d = util.clamp(targetDist, 12, Math.min(26, Math.max(12, fullLen * 0.34)));
+          const ux = dx / fullLen, uy = dy / fullLen;
+          return {
+            p: { x: rs.pb.x + ux * d, y: rs.pb.y + uy * d },
+            u: { x: ux, y: uy },
+            fullLen: fullLen
+          };
+        }
+        const P0 = rs.pb, P1 = rs.ctrl, P2 = rs.pa;
+        const approxLen = Math.hypot(P1.x - P0.x, P1.y - P0.y) + Math.hypot(P2.x - P1.x, P2.y - P1.y);
+        const goal = util.clamp(targetDist, 12, Math.min(26, Math.max(12, approxLen * 0.30)));
+        let acc = 0, prevX = P0.x, prevY = P0.y, bestT = 0.22;
+        const STEPS = 32;
+        for (let s = 1; s <= STEPS; s += 1) {
+          const t = s / STEPS, mt = 1 - t;
+          const x = mt * mt * P0.x + 2 * mt * t * P1.x + t * t * P2.x;
+          const y = mt * mt * P0.y + 2 * mt * t * P1.y + t * t * P2.y;
+          acc += Math.hypot(x - prevX, y - prevY);
+          prevX = x; prevY = y;
+          if (acc >= goal) { bestT = t; break; }
+        }
+        const mt = 1 - bestT;
+        const px = mt * mt * P0.x + 2 * mt * bestT * P1.x + bestT * bestT * P2.x;
+        const py = mt * mt * P0.y + 2 * mt * bestT * P1.y + bestT * bestT * P2.y;
+        const tx = 2 * mt * (P1.x - P0.x) + 2 * bestT * (P2.x - P1.x);
+        const ty = 2 * mt * (P1.y - P0.y) + 2 * bestT * (P2.y - P1.y);
+        const tl = Math.hypot(tx, ty) || 1;
+        return { p: { x: px, y: py }, u: { x: tx / tl, y: ty / tl }, fullLen: approxLen };
+      }
       function drawKeyChains(owner, rootKind, rootId) {
         const g = geo[rootId];
         if (!g) return;
@@ -1202,13 +1341,41 @@
           const l = Math.hypot(dx, dy) || 1;
           return { x: dx / l, y: dy / l, len: l };
         };
+        const boxMargin = {
+          left: cx - g.w / 2 - 7,
+          right: cx + g.w / 2 + 7,
+          top: cy - g.h / 2 - 7,
+          bottom: cy + g.h / 2 + 7
+        };
+        const safeBox = {
+          left: cx - g.w / 2 - 11,
+          right: cx + g.w / 2 + 11,
+          top: cy - g.h / 2 - 11,
+          bottom: cy + g.h / 2 + 11
+        };
+        const ptInside = function (pt, rect) {
+          return pt.x >= rect.left && pt.x <= rect.right && pt.y >= rect.top && pt.y <= rect.bottom;
+        };
+        const pushOut = function (pt, fallback) {
+          if (!ptInside(pt, safeBox)) return pt;
+          let d = unit(cx, cy, pt.x, pt.y);
+          if (Math.hypot(pt.x - cx, pt.y - cy) < 2 && fallback) d = fallback;
+          let tx = Infinity, ty = Infinity;
+          if (d.x > 1e-5) tx = (safeBox.right - pt.x) / d.x;
+          else if (d.x < -1e-5) tx = (safeBox.left - pt.x) / d.x;
+          if (d.y > 1e-5) ty = (safeBox.bottom - pt.y) / d.y;
+          else if (d.y < -1e-5) ty = (safeBox.top - pt.y) / d.y;
+          const tExit = Math.min(tx, ty);
+          if (!isFinite(tExit) || tExit < 0) return pt;
+          return { x: pt.x + d.x * (tExit + 2), y: pt.y + d.y * (tExit + 2) };
+        };
         const stems = [];
         const usedAttrStems = {};
         (owner.attributes || []).forEach(function (a) {
           if (a.key && attrStems[a.id]) {
             const st = attrStems[a.id];
             const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
-            const d = util.clamp(u.len * 0.48, 14, 24);
+            const d = Math.min(22, Math.max(12, u.len * 0.46), Math.max(8, u.len - 6));
             stems.push({
               p: { x: st.p1.x + u.x * d, y: st.p1.y + u.y * d },
               u: { x: u.x, y: u.y },
@@ -1221,7 +1388,7 @@
             const st = attrStems[c.id] || (!usedAttrStems[a.id] && attrStems[a.id]);
             if (!st) return;
             const u = unit(st.p1.x, st.p1.y, st.p2.x, st.p2.y);
-            const d = util.clamp(u.len * 0.48, 14, 24);
+            const d = Math.min(22, Math.max(12, u.len * 0.46), Math.max(8, u.len - 6));
             stems.push({
               p: { x: st.p1.x + u.x * d, y: st.p1.y + u.y * d },
               u: { x: u.x, y: u.y },
@@ -1232,22 +1399,22 @@
         });
         const extList = rootKind === 'entity' ? externalIdRelIds(owner) : [];
         extList.forEach(function (item) {
-          const rs = relStems[item.relId + ':' + owner.id];
+          const rsList = relStems[item.relId + ':' + owner.id];
+          const rs = rsList && rsList[0];
           if (!rs) return;
-          const aim = rs.ctrl || rs.pa;
-          const u = unit(rs.pb.x, rs.pb.y, aim.x, aim.y);
-          const fullLen = Math.hypot(rs.pa.x - rs.pb.x, rs.pa.y - rs.pb.y);
-          const d = util.clamp(fullLen * 0.22, 16, 26);
+          const approx = Math.hypot(rs.pa.x - rs.pb.x, rs.pa.y - rs.pb.y);
+          const samp = sampleRelStem(rs, approx * 0.22);
           stems.push({
-            p: { x: rs.pb.x + u.x * d, y: rs.pb.y + u.y * d },
-            u: { x: u.x, y: u.y },
+            p: samp.p,
+            u: samp.u,
+            pb: rs.pb,
             isExternal: true,
             lbl: rs.lbl
           });
         });
         if (!stems.length) return;
         const ownNames = keyNamesOf(owner);
-        const fkNames = rootKind === 'entity' ? fkEntries(owner).map(fkLabel) : [];
+        const fkNames = rootKind === 'entity' ? fkEntries(owner).filter(function (e) { return fkIsIdentifying(owner, e.fk); }).map(fkLabel) : [];
         const allKeyNames = ownNames.concat(fkNames.length ? fkNames : extList.reduce(function (acc, it) { return acc.concat(it.labels); }, []));
         const addHit = function (x, y, isComposite) {
           if (!allKeyNames.length) return;
@@ -1283,19 +1450,30 @@
         if (stems.length === 1 && stems[0].isExternal && ownNames.length === 0) {
           const st = stems[0];
           const P = st.p;
-          let nx = -st.u.y, ny = st.u.x;
-          const candA = { x: P.x + nx * 24, y: P.y + ny * 24 };
-          const candB = { x: P.x - nx * 24, y: P.y - ny * 24 };
-          if (st.lbl) {
-            const dA = Math.hypot(candA.x - st.lbl.x, candA.y - st.lbl.y);
-            const dB = Math.hypot(candB.x - st.lbl.x, candB.y - st.lbl.y);
-            if (dB > dA) { nx = -nx; ny = -ny; }
-          } else if (candB.x < candA.x || (Math.abs(candB.x - candA.x) < 2 && candB.y < candA.y)) {
-            nx = -nx; ny = -ny;
+          const pb = st.pb || P;
+          // Align bar cleanly with entity face when stem exits top/bottom/side edges
+          let bx = -st.u.y, by = st.u.x;
+          if (Math.abs(pb.y - cy) >= g.h / 2 - 3 && Math.abs(st.u.y) > 0.35) {
+            bx = 1; by = 0;
+          } else if (Math.abs(pb.x - cx) >= g.w / 2 - 3 && Math.abs(st.u.x) > 0.35) {
+            bx = 0; by = 1;
           }
-          const S = { x: P.x + nx * 24, y: P.y + ny * 24 };
-          const Q = { x: P.x - nx * 7, y: P.y - ny * 7 };
-          const E = { x: P.x - nx * 13 - st.u.x * 4, y: P.y - ny * 13 - st.u.y * 4 };
+          const scoreSide = function (sx, sy) {
+            const tip = { x: P.x + sx * 25, y: P.y + sy * 25 };
+            const mid = { x: P.x + sx * 12, y: P.y + sy * 12 };
+            let score = 0;
+            if (ptInside(tip, boxMargin) || ptInside(mid, boxMargin)) score -= 1000;
+            if (st.lbl) score += Math.hypot(tip.x - st.lbl.x, tip.y - st.lbl.y);
+            score += (-sx * 3 - sy * 4);
+            return score;
+          };
+          if (scoreSide(-bx, -by) > scoreSide(bx, by)) { bx = -bx; by = -by; }
+          let S = { x: P.x + bx * 25, y: P.y + by * 25 };
+          if (ptInside(S, boxMargin)) {
+            S = { x: S.x + st.u.x * 7, y: S.y + st.u.y * 7 };
+          }
+          const Q = { x: P.x - bx * 7, y: P.y - by * 7 };
+          const E = { x: P.x - bx * 13 - st.u.x * 4.5, y: P.y - by * 13 - st.u.y * 4.5 };
           const bar = document.createElementNS('http://www.w3.org/2000/svg', 'path');
           bar.setAttribute('d', 'M' + S.x.toFixed(1) + ',' + S.y.toFixed(1) +
             ' L' + P.x.toFixed(1) + ',' + P.y.toFixed(1) +
@@ -1309,7 +1487,7 @@
         }
         if (stems.length < 2) return;
 
-        // Case B: chiave composta（按角度排序，绕开最大空隙取最短弧）
+        // Case B: chiave composta（按角度排序，C1 平滑贝塞尔走线，对边绕开矩形边界）
         const ordered = stems.map(function (st) {
           return { st: st, p: st.p, ang: Math.atan2(st.p.y - cy, st.p.x - cx) };
         }).sort(function (a, b) { return a.ang - b.ang; });
@@ -1324,46 +1502,103 @@
         for (let i = 0; i < ordered.length; i += 1) {
           seq.push(ordered[(gapIdx + 1 + i) % ordered.length]);
         }
-        const ctrls = [];
-        for (let i = 0; i < seq.length - 1; i += 1) {
-          const A = seq[i].p, B = seq[i + 1].p;
+        const quadCtrl = function (A, B, mode) {
+          const dx = B.x - A.x, dy = B.y - A.y;
+          const chord = Math.hypot(dx, dy) || 1;
           const mx = (A.x + B.x) / 2, my = (A.y + B.y) / 2;
-          let dx = mx - cx, dy = my - cy;
-          let dist = Math.hypot(dx, dy);
-          let ox, oy;
-          if (dist > 8) {
-            ox = dx / dist; oy = dy / dist;
-          } else {
-            const u = unit(A.x, A.y, B.x, B.y);
-            ox = u.y; oy = -u.x;
-            dist = 0;
+          let ox = dy / chord, oy = -dx / chord;
+          const rdx = mx - cx, rdy = my - cy;
+          const dist = Math.hypot(rdx, rdy);
+          if (mode === 'narrow') {
+            const push = util.clamp(chord * 0.24, 11, 20);
+            const raw = { x: mx + ox * push, y: my + oy * push };
+            return ptInside(raw, safeBox) ? pushOut(raw, unit(cx, cy, mx, my)) : raw;
+          }
+          if (dist > 6) {
+            if (ox * rdx + oy * rdy < 0) { ox = rdx / dist; oy = rdy / dist; }
+            else { ox = (ox + rdx / dist) * 0.5; oy = (oy + rdy / dist) * 0.5; const l = Math.hypot(ox, oy) || 1; ox /= l; oy /= l; }
           }
           const boxR = 1 / (Math.abs(ox) / (g.w / 2 + 16) + Math.abs(oy) / (g.h / 2 + 16));
-          const push = util.clamp(Math.max(18, 2 * (boxR - dist) + 12), 18, 88);
-          ctrls.push({ x: mx + ox * push, y: my + oy * push });
+          const needed = Math.max(14, (boxR + 6) - dist);
+          const push = util.clamp(needed * 1.85, 16, 62);
+          const raw = { x: mx + ox * push, y: my + oy * push };
+          return ptInside(raw, safeBox) ? pushOut(raw, unit(cx, cy, mx, my)) : raw;
+        };
+        const segs = [];
+        for (let i = 0; i < seq.length - 1; i += 1) {
+          const A = seq[i].p, B = seq[i + 1].p;
+          let dAng = seq[i + 1].ang - seq[i].ang;
+          if (dAng <= 0) dAng += Math.PI * 2;
+          if (dAng <= 2.35) {
+            const c = quadCtrl(A, B, dAng < 1.05 ? 'narrow' : 'corner');
+            segs.push({
+              h1: { x: A.x + (2 / 3) * (c.x - A.x), y: A.y + (2 / 3) * (c.y - A.y) },
+              h2: { x: B.x + (2 / 3) * (c.x - B.x), y: B.y + (2 / 3) * (c.y - B.y) },
+              end: B
+            });
+          } else {
+            // Wide / opposite-face span: two C1-continuous cubic arcs smoothly wrapping a padded side tangent
+            const midAng = seq[i].ang + dAng / 2;
+            const W = {
+              x: cx + (g.w / 2 + 24) * Math.cos(midAng),
+              y: cy + (g.h / 2 + 24) * Math.sin(midAng)
+            };
+            const tW = { x: -Math.sin(midAng), y: Math.cos(midAng) };
+            const d1 = Math.hypot(W.x - A.x, W.y - A.y);
+            const d2 = Math.hypot(B.x - W.x, B.y - W.y);
+            const hLen1 = util.clamp(d1 * 0.42, 16, 44);
+            const hLen2 = util.clamp(d2 * 0.42, 16, 44);
+            const projCorner = function (P) {
+              if (Math.abs(tW.y) >= Math.abs(tW.x)) return { x: W.x, y: P.y };
+              return { x: P.x, y: W.y };
+            };
+            const cAW = projCorner(A), cWB = projCorner(B);
+            segs.push({
+              h1: { x: A.x + (cAW.x - A.x) * 0.56, y: A.y + (cAW.y - A.y) * 0.56 },
+              h2: { x: W.x - tW.x * hLen1, y: W.y - tW.y * hLen1 },
+              end: W
+            });
+            segs.push({
+              h1: { x: W.x + tW.x * hLen2, y: W.y + tW.y * hLen2 },
+              h2: { x: B.x + (cWB.x - B.x) * 0.56, y: B.y + (cWB.y - B.y) * 0.56 },
+              end: B
+            });
+          }
         }
-        const t0 = unit(seq[0].p.x, seq[0].p.y, ctrls[0].x, ctrls[0].y);
-        const startPt = { x: seq[0].p.x - t0.x * 7, y: seq[0].p.y - t0.y * 7 };
-        const lastCtrl = ctrls[ctrls.length - 1];
-        const lastPt = seq[seq.length - 1].p;
-        const t1 = unit(lastCtrl.x, lastCtrl.y, lastPt.x, lastPt.y);
-        const endPt = { x: lastPt.x + t1.x * 8, y: lastPt.y + t1.y * 8 };
+        const firstSeg = segs[0];
+        const lastSeg = segs[segs.length - 1];
+        const startOut = unit(cx, cy, seq[0].p.x, seq[0].p.y);
+        const t0 = unit(seq[0].p.x, seq[0].p.y, firstSeg.h1.x, firstSeg.h1.y);
+        const startPt = pushOut({ x: seq[0].p.x - t0.x * 6, y: seq[0].p.y - t0.y * 6 }, startOut);
+        const t1 = unit(lastSeg.h2.x, lastSeg.h2.y, lastSeg.end.x, lastSeg.end.y);
+        const outDir = unit(cx, cy, lastSeg.end.x, lastSeg.end.y);
+        const rawDot = { x: lastSeg.end.x + t1.x * 11, y: lastSeg.end.y + t1.y * 11 };
+        let dotPt, endCmd;
+        if (!ptInside(rawDot, safeBox)) {
+          dotPt = rawDot;
+          endCmd = 'L' + dotPt.x.toFixed(1) + ',' + dotPt.y.toFixed(1);
+        } else {
+          const bend = unit(0, 0, t1.x * 0.45 + outDir.x * 0.85, t1.y * 0.45 + outDir.y * 0.85);
+          dotPt = pushOut({ x: lastSeg.end.x + bend.x * 11, y: lastSeg.end.y + bend.y * 11 }, outDir);
+          const ctrlEnd = { x: lastSeg.end.x + t1.x * 5, y: lastSeg.end.y + t1.y * 5 };
+          endCmd = 'Q' + ctrlEnd.x.toFixed(1) + ',' + ctrlEnd.y.toFixed(1) + ' ' + dotPt.x.toFixed(1) + ',' + dotPt.y.toFixed(1);
+        }
         const dParts = [
           'M' + startPt.x.toFixed(1) + ',' + startPt.y.toFixed(1),
           'L' + seq[0].p.x.toFixed(1) + ',' + seq[0].p.y.toFixed(1)
         ];
-        for (let i = 0; i < ctrls.length; i += 1) {
-          dParts.push('Q' + ctrls[i].x.toFixed(1) + ',' + ctrls[i].y.toFixed(1) + ' ' + seq[i + 1].p.x.toFixed(1) + ',' + seq[i + 1].p.y.toFixed(1));
-        }
-        dParts.push('L' + endPt.x.toFixed(1) + ',' + endPt.y.toFixed(1));
+        segs.forEach(function (s) {
+          dParts.push('C' + s.h1.x.toFixed(1) + ',' + s.h1.y.toFixed(1) + ' ' +
+            s.h2.x.toFixed(1) + ',' + s.h2.y.toFixed(1) + ' ' +
+            s.end.x.toFixed(1) + ',' + s.end.y.toFixed(1));
+        });
+        dParts.push(endCmd);
         const arc = document.createElementNS('http://www.w3.org/2000/svg', 'path');
         arc.setAttribute('d', dParts.join(' '));
         arc.setAttribute('class', 'e-line keychain');
         arc.setAttribute('fill', 'none');
         edgesEl.appendChild(arc);
         seq.forEach(function (item) { addCross(item.p); });
-        const outDir = unit(cx, cy, lastPt.x, lastPt.y);
-        const dotPt = { x: lastPt.x + t1.x * 11 + outDir.x * 2, y: lastPt.y + t1.y * 11 + outDir.y * 2 };
         addMainDot(dotPt, true);
       }
       state.model.entities.forEach(function (ent) { drawKeyChains(ent, 'entity', ent.id); });
@@ -1905,7 +2140,7 @@
       html += '<div class="insp-section"><div class="insp-title">逻辑关系模式 <span class="hint">' + state.schema.tables.length + '</span></div>';
       html += '<div class="schema-actions">' +
         '<button type="button" class="btn btn--sm" data-act="copy-schema">复制模式</button>' +
-        '<button type="button" class="btn btn--sm" data-act="export-sql">导出 SQL</button>' +
+        '<button type="button" class="btn btn--sm" data-act="export-sql" data-sql-feature="export-sql">导出 SQL</button>' +
         '<button type="button" class="btn btn--sm btn--primary" data-act="send-translater">去 translatER 练习</button>' +
         '</div>';
       html += state.schema.tables.map(function (t) {
@@ -1995,14 +2230,15 @@
       }
     }
     function setTab(name) {
+      const prev = state.tab;
       state.tab = name;
       root.querySelectorAll('#erTabs .tab').forEach(function (t) {
         t.classList.toggle('active', t.dataset.tab === name);
       });
-      [['insp', '#erTabInsp'], ['checks', '#erTabChecks'], ['schema', '#erTabSchema']].forEach(function (p) {
-        const el = root.querySelector(p[1]);
-        if (el) el.classList.toggle('hidden', p[0] !== name);
-      });
+      const panels = ['#erTabInsp', '#erTabChecks', '#erTabSchema'].map(function (sel) { return root.querySelector(sel); });
+      const active = name === 'checks' ? panels[1] : (name === 'schema' ? panels[2] : panels[0]);
+      if (prev !== name && ui.switchPanel) ui.switchPanel(panels, active);
+      else panels.forEach(function (el) { if (el) el.classList.toggle('hidden', el !== active); });
     }
 
     /* ---------- 元素小菜单：改名 / 删除 / 链接 ---------- */
@@ -2302,16 +2538,42 @@
 
     /* ---------- 几何位置 ---------- */
 
-    /* ---------- 自动布局 ---------- */
+    /* ---------- 自动布局（感知属性光环 + Barycenter 降交叉 + 碰撞消解） ---------- */
     function autoLayout() {
       const ents = state.model.entities;
       if (!ents.length) return;
       hideNodeMenu(false); hideEdgeMenu(false);
       const geo = computeGeo();
+      function estimateHalo(node, w, h) {
+        const list = (node && node.attributes) || [];
+        if (!list.length) return { hx: 20, hy: 18 };
+        const n = list.length;
+        const rx = w / 2 + 54;
+        const ry = h / 2 + 46;
+        const scale = Math.max(1, (n * 84) / (Math.PI * (rx + ry)));
+        const hasComp = list.some(function (a) { return a.composite || (a.children && a.children.length); });
+        const maxName = list.reduce(function (m, a) { return Math.max(m, String(a.name || '').length); }, 4);
+        const labelPad = Math.min(82, 34 + maxName * 4);
+        const compPad = hasComp ? 40 : 0;
+        return {
+          hx: Math.round(rx * scale + labelPad + compPad - w / 2),
+          hy: Math.round(ry * scale + 34 + compPad - h / 2)
+        };
+      }
       const byId = {};
       ents.forEach(function (e) {
         const g = geo[e.id];
-        byId[e.id] = { id: e.id, w: g ? g.w : 200, h: g ? g.h : 64 };
+        const w = g ? g.w : 180, h = g ? g.h : 64;
+        const hl = estimateHalo(e, w, h);
+        byId[e.id] = { id: e.id, w: w, h: h, hx: hl.hx, hy: hl.hy };
+      });
+      const relMeta = {};
+      state.model.relationships.forEach(function (rel) {
+        const g = geo[rel.id];
+        const w = (g && g.w) || relWidth(clipLabel(rel.name, 14));
+        const h = (g && g.h) || 92;
+        const hl = estimateHalo(rel, w, h);
+        relMeta[rel.id] = { w: w, h: h, hx: hl.hx, hy: hl.hy };
       });
 
       /* 1. ISA hierarchy */
@@ -2333,17 +2595,7 @@
       ents.forEach(function (e) { if (!parentOf[e.id]) setDepth(e.id, 0); });
       ents.forEach(function (e) { if (depth[e.id] == null) setDepth(e.id, 0); });
 
-      /* 2. stable order + adjacency (relationships + ISA) */
-      const order = [], seen = {};
-      function walk(id) {
-        if (seen[id]) return;
-        seen[id] = true;
-        order.push(id);
-        (childrenOf[id] || []).forEach(walk);
-      }
-      ents.forEach(function (e) { if (!parentOf[e.id]) walk(e.id); });
-      ents.forEach(function (e) { walk(e.id); });
-
+      /* 2. adjacency (relationships + ISA) */
       const adj = {};
       ents.forEach(function (e) { adj[e.id] = []; });
       function linkRel(a, b) {
@@ -2364,7 +2616,7 @@
         (isa.childIds || []).forEach(function (cid) { if (byId[cid]) linkRel(isa.parentId, cid); });
       });
 
-      /* 3. BFS levels: ISA roots seed, relationships spread the rest */
+      /* 3. BFS levels: ISA roots seed, enforce ISA children strictly rightward */
       const level = {};
       function spread(startId, startLevel) {
         if (!byId[startId] || level[startId] != null) return;
@@ -2380,70 +2632,95 @@
       const seeds = ents.filter(function (e) { return !parentOf[e.id]; });
       (seeds.length ? seeds : ents.slice(0, 1)).forEach(function (e) { spread(e.id, depth[e.id] || 0); });
       ents.forEach(function (e) { if (level[e.id] == null) spread(e.id, 0); });
-      state.model.isas.forEach(function (isa) {
-        if (!isa.parentId || !byId[isa.parentId]) return;
-        (isa.childIds || []).forEach(function (cid) {
-          if (byId[cid] && level[isa.parentId] != null && level[cid] != null && level[cid] <= level[isa.parentId]) {
-            level[cid] = level[isa.parentId] + 1;
-          }
+      for (let pass = 0; pass < ents.length; pass += 1) {
+        let changed = false;
+        state.model.isas.forEach(function (isa) {
+          if (!isa.parentId || !byId[isa.parentId]) return;
+          (isa.childIds || []).forEach(function (cid) {
+            if (byId[cid] && level[isa.parentId] != null && level[cid] <= level[isa.parentId]) {
+              level[cid] = level[isa.parentId] + 1;
+              changed = true;
+            }
+          });
         });
-      });
+        if (!changed) break;
+      }
 
-      /* 4. columns: one level per column, top-to-bottom inside a column */
-      const GAP_X = 480, GAP_Y = 160;
+      /* 4. Group into columns + 4-sweep barycenter ordering to minimize edge crossings */
       const levels = [];
       ents.forEach(function (e) {
         const d = level[e.id] || 0;
         (levels[d] = levels[d] || []).push(e.id);
       });
       for (let d = 0; d < levels.length; d++) if (!levels[d]) levels[d] = [];
-      const colW = [], rowH = [];
-      levels.forEach(function (ids, d) {
-        colW[d] = Math.max.apply(null, ids.map(function (id) { return byId[id].w; }).concat([140]));
-        const hasAttrs = ids.some(function (id) {
-          const ent = getEntity(id);
-          return ent && ent.attributes && ent.attributes.length > 0;
+      for (let sweep = 0; sweep < 4; sweep += 1) {
+        const rankOf = {};
+        levels.forEach(function (ids) {
+          ids.forEach(function (id, idx) { rankOf[id] = idx; });
         });
-        rowH[d] = Math.max.apply(null, ids.map(function (id) { return byId[id].h; }).concat([64])) + (hasAttrs ? 64 : 0);
-      });
-      const lefts = [], centersX = [];
-      let cursor = 0;
-      levels.forEach(function (ids, d) {
-        lefts[d] = cursor;
-        centersX[d] = cursor + colW[d] / 2;
-        cursor += colW[d] + GAP_X;
-      });
-      const pos = {};
-      levels.forEach(function (ids, d) {
-        const pitch = rowH[d] + GAP_Y;
-        const total = ids.length * pitch - GAP_Y;
-        let y = -total / 2;
-        ids.forEach(function (id) {
-          pos[id] = { x: centersX[d], y: y + byId[id].h / 2 };
-          y += pitch;
+        const dirs = sweep % 2 === 0
+          ? levels.map(function (_, i) { return i; })
+          : levels.map(function (_, i) { return levels.length - 1 - i; });
+        dirs.forEach(function (d) {
+          const ids = levels[d];
+          if (ids.length <= 1) return;
+          ids.sort(function (a, b) {
+            const na = (adj[a] || []).filter(function (x) { return level[x] !== d; });
+            const nb = (adj[b] || []).filter(function (x) { return level[x] !== d; });
+            const ba = na.length ? na.reduce(function (s, x) { return s + (rankOf[x] || 0); }, 0) / na.length : rankOf[a];
+            const bb = nb.length ? nb.reduce(function (s, x) { return s + (rankOf[x] || 0); }, 0) / nb.length : rankOf[b];
+            return ba - bb || rankOf[a] - rankOf[b];
+          });
         });
-      });
+      }
 
-      /* 5. relationships live in the empty column between levels and are
-         stacked vertically with guaranteed spacing (no entity/relation boxes
-         can overlap because the gap column is empty) */
+      /* 5. Dynamic column & row coordinates respecting true node+attribute halos */
+      const colFootW = levels.map(function (ids) {
+        return Math.max.apply(null, ids.map(function (id) { return byId[id].w + byId[id].hx * 2; }).concat([200]));
+      });
       const buckets = {};
       state.model.relationships.forEach(function (rel, idx) {
         const ids = [];
         (rel.participants || []).forEach(function (p) {
           const id = p && (p.entityId || p.entity);
-          if (id && pos[id] && ids.indexOf(id) < 0) ids.push(id);
+          if (id && byId[id] && ids.indexOf(id) < 0) ids.push(id);
         });
         const lv = ids.map(function (id) { return level[id] || 0; });
         const lo = lv.length ? Math.min.apply(null, lv) : 0;
-        const ys = ids.map(function (id) { return pos[id].y; });
-        const want = ys.length ? ys.reduce(function (s, y) { return s + y; }, 0) / ys.length : 0;
-        // m14252: stack diamonds in the same order as the entities on the
-        // left side of the gap, otherwise their spokes cross each other.
-        const leftIds = ids.slice().sort(function (a, b) { return pos[a].x - pos[b].x || pos[a].y - pos[b].y; });
-        const leftKey = leftIds.length ? pos[leftIds[0]].y : want;
-        (buckets[lo] = buckets[lo] || []).push({ rel: rel, idx: idx, want: want, leftKey: leftKey });
+        const hi = lv.length ? Math.max.apply(null, lv) : lo;
+        const lane = lo < levels.length - 1 ? lo : Math.max(0, levels.length - 1);
+        (buckets[lane] = buckets[lane] || []).push({ rel: rel, idx: idx, ids: ids, lo: lo, hi: hi });
       });
+      const gutterW = levels.map(function (_, d) {
+        const list = buckets[d] || [];
+        const maxRelW = list.reduce(function (m, o) {
+          const rm = relMeta[o.rel.id];
+          return Math.max(m, rm ? rm.w + rm.hx * 2 : 180);
+        }, 160);
+        const isaOut = state.model.isas.some(function (isa) { return level[isa.parentId] === d; });
+        return Math.max(isaOut ? 170 : 120, maxRelW + 84);
+      });
+      const centersX = [];
+      let cursorX = 0;
+      levels.forEach(function (_, d) {
+        centersX[d] = cursorX + colFootW[d] / 2;
+        cursorX += colFootW[d] + (gutterW[d] || 180);
+      });
+
+      const pos = {};
+      const ROW_GAP = 54;
+      levels.forEach(function (ids, d) {
+        const heights = ids.map(function (id) { return byId[id].h + byId[id].hy * 2; });
+        const total = heights.reduce(function (s, h) { return s + h; }, 0) + Math.max(0, ids.length - 1) * ROW_GAP;
+        let yCursor = -total / 2;
+        ids.forEach(function (id, idx) {
+          const halfFull = heights[idx] / 2;
+          pos[id] = { x: centersX[d], y: yCursor + halfFull };
+          yCursor += heights[idx] + ROW_GAP;
+        });
+      });
+
+      /* 6. Position relationship diamonds in empty gutter lanes with crossing minimization */
       function segCross(a, b, c, d) {
         const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y;
         const den = rx * sy - ry * sx;
@@ -2469,8 +2746,8 @@
         });
         return out;
       }
-      function boxSpokeHits(a, b, cx, cy, hw, hh) {
-        for (let i = 2; i <= 8; i++) {
+      function segHitsBox(a, b, cx, cy, hw, hh) {
+        for (let i = 1; i <= 9; i += 1) {
           const t = i / 10;
           const x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
           if (Math.abs(x - cx) < hw && Math.abs(y - cy) < hh) return true;
@@ -2479,45 +2756,66 @@
       }
       const relCenter = {};
       Object.keys(buckets).forEach(function (key) {
-        const lo = parseInt(key, 10) || 0;
-        const x = lefts[lo] != null ? lefts[lo] + colW[lo] + GAP_X / 2 : GAP_X / 2;
-        const arr = buckets[key].slice().sort(function (a, b) { return a.leftKey - b.leftKey || a.want - b.want || a.idx - b.idx; });
-        const SP = 118;
+        const lane = parseInt(key, 10) || 0;
+        const laneX = centersX[lane] + colFootW[lane] / 2 + gutterW[lane] / 2;
+        const items = buckets[key].map(function (o) {
+          const ys = o.ids.map(function (id) { return pos[id].y; });
+          let want = ys.length ? ys.reduce(function (s, y) { return s + y; }, 0) / ys.length : 0;
+          // If spanning intermediate column(s), nudge want into clear corridor if an intermediate entity blocks center Y
+          if (o.hi - o.lo >= 2) {
+            const blockers = [];
+            for (let mid = o.lo + 1; mid < o.hi; mid += 1) {
+              (levels[mid] || []).forEach(function (eid) { blockers.push(pos[eid].y); });
+            }
+            if (blockers.some(function (by) { return Math.abs(by - want) < 90; })) {
+              const minBy = Math.min.apply(null, blockers);
+              const maxBy = Math.max.apply(null, blockers);
+              want = (Math.abs(want - (minBy - 140)) <= Math.abs(want - (maxBy + 140))) ? minBy - 140 : maxBy + 140;
+            }
+          }
+          const leftIds = o.ids.slice().sort(function (a, b) { return pos[a].x - pos[b].x || pos[a].y - pos[b].y; });
+          const leftKey = leftIds.length ? pos[leftIds[0]].y : want;
+          const rm = relMeta[o.rel.id] || { w: 160, h: 92, hx: 20, hy: 18 };
+          return { rel: o.rel, idx: o.idx, ids: o.ids, want: want, leftKey: leftKey, h: rm.h + rm.hy * 2 };
+        });
+        const arr = items.sort(function (a, b) { return a.leftKey - b.leftKey || a.want - b.want || a.idx - b.idx; });
         function layoutOrder(seq) {
           const ys = seq.map(function (o) { return o.want; });
-          for (let i = 1; i < ys.length; i++) if (ys[i] < ys[i - 1] + SP) ys[i] = ys[i - 1] + SP;
+          for (let i = 1; i < ys.length; i += 1) {
+            const minGap = (seq[i - 1].h + seq[i].h) / 2 + 34;
+            if (ys[i] < ys[i - 1] + minGap) ys[i] = ys[i - 1] + minGap;
+          }
           const got = ys.reduce(function (sum, y) { return sum + y; }, 0) / ys.length;
-          const want = seq.reduce(function (sum, o) { return sum + o.want; }, 0) / seq.length;
-          const shift = want - got;
+          const wantAvg = seq.reduce(function (sum, o) { return sum + o.want; }, 0) / seq.length;
+          const shift = wantAvg - got;
           return seq.map(function (o, i) { return { o: o, y: ys[i] + shift }; });
         }
         function scoreOrder(placed) {
           const spokes = [];
           placed.forEach(function (p) {
-            const relIds = (p.o.rel.participants || []).map(function (pt) { return pt.entityId || pt.entity; });
-            relIds.forEach(function (eid) {
+            p.o.ids.forEach(function (eid) {
               if (!byId[eid]) return;
-              const a = clipFrom(x, p.y, pos[eid].x, pos[eid].y, 80, 46);
-              const b = clipFrom(pos[eid].x, pos[eid].y, x, p.y, byId[eid].w / 2 + 6, byId[eid].h / 2 + 6);
-              spokes.push({ rel: p.o.rel.id, eid: eid, a: a, b: b, relIds: relIds });
+              const a = clipFrom(laneX, p.y, pos[eid].x, pos[eid].y, 80, 46);
+              const b = clipFrom(pos[eid].x, pos[eid].y, laneX, p.y, byId[eid].w / 2 + 6, byId[eid].h / 2 + 6);
+              spokes.push({ rel: p.o.rel.id, eid: eid, a: a, b: b, relIds: p.o.ids });
             });
           });
-          let cross = 0, boxHits = 0;
-          for (let i = 0; i < spokes.length; i++) {
-            for (let j = i + 1; j < spokes.length; j++) {
+          let cross = 0, boxHits = 0, dev = 0;
+          placed.forEach(function (p) { dev += Math.abs(p.y - p.o.want) * 0.02; });
+          for (let i = 0; i < spokes.length; i += 1) {
+            for (let j = i + 1; j < spokes.length; j += 1) {
               if (spokes[i].rel === spokes[j].rel || spokes[i].eid === spokes[j].eid) continue;
-              if (segCross(spokes[i].a, spokes[i].b, spokes[j].a, spokes[j].b)) cross++;
+              if (segCross(spokes[i].a, spokes[i].b, spokes[j].a, spokes[j].b)) cross += 1;
             }
-            spokes[i].relIds.forEach(function (eid) {});
           }
           spokes.forEach(function (s) {
             Object.keys(byId).forEach(function (eid) {
               if (eid === s.eid || s.relIds.indexOf(eid) >= 0) return;
               const g = byId[eid];
-              if (boxSpokeHits(s.a, s.b, pos[eid].x, pos[eid].y, g.w / 2 + 4, g.h / 2 + 4)) boxHits++;
+              if (segHitsBox(s.a, s.b, pos[eid].x, pos[eid].y, g.w / 2 + g.hx * 0.5, g.h / 2 + g.hy * 0.5)) boxHits += 1;
             });
           });
-          return cross * 10 + boxHits * 100;
+          return cross * 40 + boxHits * 160 + dev;
         }
         let best = null;
         const orders = arr.length <= 6 ? permute(arr) : [arr];
@@ -2526,45 +2824,71 @@
           const score = scoreOrder(placed);
           if (!best || score < best.score) best = { score: score, placed: placed };
         });
-        (best ? best.placed : []).forEach(function (p) { relCenter[p.o.rel.id] = { cx: x, cy: p.y }; });
+        (best ? best.placed : []).forEach(function (p) { relCenter[p.o.rel.id] = { cx: laneX, cy: p.y }; });
       });
 
-      /* 6. shift whole model to positive coords and write back */
+      /* 7. Final AABB halo relaxation pass: guarantee 0 overlapping boxes or halos */
+      const boxes = [];
+      ents.forEach(function (e) {
+        const p = pos[e.id], b = byId[e.id];
+        boxes.push({ kind: 'entity', id: e.id, cx: p.x, cy: p.y, hw: b.w / 2 + b.hx + 14, hh: b.h / 2 + b.hy + 14 });
+      });
+      state.model.relationships.forEach(function (rel) {
+        const c = relCenter[rel.id] || { cx: centersX[0] || 0, cy: 0 };
+        const rm = relMeta[rel.id] || { w: 160, h: 92, hx: 20, hy: 18 };
+        boxes.push({ kind: 'relationship', id: rel.id, cx: c.cx, cy: c.cy, hw: rm.w / 2 + rm.hx + 14, hh: rm.h / 2 + rm.hy + 14 });
+      });
+      for (let iter = 0; iter < 28; iter += 1) {
+        let moved = false;
+        for (let i = 0; i < boxes.length; i += 1) {
+          for (let j = i + 1; j < boxes.length; j += 1) {
+            const A = boxes[i], B = boxes[j];
+            const ox = (A.hw + B.hw) - Math.abs(B.cx - A.cx);
+            const oy = (A.hh + B.hh) - Math.abs(B.cy - A.cy);
+            if (ox > 0 && oy > 0) {
+              moved = true;
+              if (oy <= ox * 1.6) {
+                const dirY = (B.cy >= A.cy ? 1 : -1) * (oy / 2 + 1);
+                A.cy -= dirY; B.cy += dirY;
+              } else {
+                const dirX = (B.cx >= A.cx ? 1 : -1) * (ox / 2 + 1);
+                A.cx -= dirX; B.cx += dirX;
+              }
+            }
+          }
+        }
+        if (!moved) break;
+      }
+      const boxById = {};
+      boxes.forEach(function (bx) { boxById[bx.id] = bx; });
+
+      /* 8. Shift whole model to positive coords and write back */
       let minX = Infinity, minY = Infinity;
+      boxes.forEach(function (bx) {
+        minX = Math.min(minX, bx.cx - bx.hw);
+        minY = Math.min(minY, bx.cy - bx.hh);
+      });
+      const sx = 120 - minX, sy = 120 - minY;
       ents.forEach(function (e) {
-        const p = pos[e.id], b = byId[e.id];
-        minX = Math.min(minX, p.x - b.w / 2);
-        minY = Math.min(minY, p.y - b.h / 2);
+        const bx = boxById[e.id], b = byId[e.id];
+        e.x = Math.round(bx.cx + sx - b.w / 2);
+        e.y = Math.round(bx.cy + sy - b.h / 2);
       });
       state.model.relationships.forEach(function (rel) {
-        const c = relCenter[rel.id];
-        if (!c) return;
-        const rw = (geo[rel.id] && geo[rel.id].w) || relWidth(clipLabel(rel.name, 14));
-        minX = Math.min(minX, c.cx - rw / 2);
-        minY = Math.min(minY, c.cy - 46);
-      });
-      const sx = 140 - minX, sy = 140 - minY;
-      ents.forEach(function (e) {
-        const p = pos[e.id], b = byId[e.id];
-        e.x = Math.round(p.x + sx - b.w / 2);
-        e.y = Math.round(p.y + sy - b.h / 2);
-      });
-      state.model.relationships.forEach(function (rel) {
-        const c = relCenter[rel.id];
-        if (!c) { rel.x = Math.round(sx); rel.y = Math.round(sy); return; }
-        const rw = (geo[rel.id] && geo[rel.id].w) || relWidth(clipLabel(rel.name, 14));
-        rel.x = Math.round(c.cx + sx - rw / 2);
-        rel.y = Math.round(c.cy + sy - 46);
+        const bx = boxById[rel.id], rm = relMeta[rel.id];
+        rel.x = Math.round(bx.cx + sx - rm.w / 2);
+        rel.y = Math.round(bx.cy + sy - rm.h / 2);
       });
 
       function resetAttrPos(list) {
-        (list || []).forEach(function (a) { a.x = null; a.y = null; resetAttrPos(a.children); });
+        (list || []).forEach(function (a) { a.x = null; a.y = null; a.ox = null; a.oy = null; resetAttrPos(a.children); });
       }
       state.model.entities.forEach(function (e) { resetAttrPos(e.attributes); });
       state.model.relationships.forEach(function (r) { resetAttrPos(r.attributes); });
+      attrLayoutCache = {};
       refresh();
-      fitView(0.42);
-      setTimeout(fitView, 30);
+      fitView(0.35);
+      setTimeout(function () { fitView(0.35); }, 30);
       ui.toast('已重新排布', 'ok');
     }
 
@@ -2600,8 +2924,9 @@
           refresh();
           setTimeout(fitView, 30);
           ui.toast('已打开：' + rec.name, 'ok');
-          const back = document.querySelector('.modal-backdrop');
-          if (back) back.remove();
+          const closeBtn = m.querySelector('[data-close]');
+          if (closeBtn) closeBtn.click();
+          else { const back = document.querySelector('.modal-backdrop'); if (back) back.remove(); }
         });
       });
       m.querySelectorAll('[data-del]').forEach(function (btn) {
@@ -2619,13 +2944,59 @@
       io.download(fileBaseName() + '.json', JSON.stringify(state.model, null, 2), 'application/json');
       ui.toast('已导出 JSON', 'ok');
     }
+    function schemaGroupKey(c) {
+      if (!c || !c.fk) return null;
+      if (c.fk.group) return 'g:' + c.fk.group;
+      if (c.fk.table) return 't:' + String(c.fk.table).toUpperCase();
+      return null;
+    }
+    function schemaGroupByFk(cols) {
+      const counts = {};
+      cols.forEach(function (c) {
+        const k = schemaGroupKey(c);
+        if (k) counts[k] = (counts[k] || 0) + 1;
+      });
+      const groups = {}, out = [];
+      cols.forEach(function (c) {
+        const k = schemaGroupKey(c);
+        if (k && counts[k] > 1) {
+          if (!groups[k]) {
+            groups[k] = { type: 'fkGroup', cols: [] };
+            out.push(groups[k]);
+          }
+          groups[k].cols.push(c);
+        } else {
+          out.push({ type: 'single', col: c });
+        }
+      });
+      return out;
+    }
     function schemaTextOf(schema) {
       if (!schema || !schema.tables || !schema.tables.length) return '';
       return schema.tables.map(function (t) {
-        const cols = t.columns.map(function (c) {
-          return c.name + (c.pk ? '(PK)' : '') + (c.fk ? '(FK)' : '');
+        const cols = t.columns || [];
+        const pks = cols.filter(function (c) { return c.pk; });
+        const rest = cols.filter(function (c) { return !c.pk; });
+        const parts = [];
+        if (pks.length === 1) {
+          const p = pks[0];
+          parts.push(p.name + '(PK)' + (p.fk ? '(FK)' : '') + (p.uniq ? '(UQ)' : ''));
+        } else if (pks.length > 1) {
+          const pkInner = schemaGroupByFk(pks).map(function (item) {
+            if (item.type === 'fkGroup') return '(' + item.cols.map(function (c) { return c.name; }).join(', ') + ')(FK)';
+            return item.col.name + (item.col.fk ? '(FK)' : '');
+          }).join(', ');
+          parts.push('(' + pkInner + ')(PK)');
+        }
+        schemaGroupByFk(rest).forEach(function (item) {
+          if (item.type === 'fkGroup') {
+            parts.push('(' + item.cols.map(function (c) { return c.name; }).join(', ') + ')(FK)');
+          } else {
+            const c = item.col;
+            parts.push(c.name + (c.fk ? '(FK)' : '') + (c.uniq ? '(UQ)' : ''));
+          }
         });
-        return t.name + ' (' + cols.join(', ') + ')';
+        return t.name + ' (' + parts.join(', ') + ')';
       }).join('\n');
     }
     function schemaSqlOf(schema) {
@@ -2635,7 +3006,8 @@
         const tname = sqlIdent(t.name);
         const pks = t.columns.filter(function (c) { return c.pk; });
         const lines = [];
-        const fks = [];
+        const fkOrder = [];
+        const fkByKey = {};
         t.columns.forEach(function (c) {
           let col = '  ' + sqlIdent(c.name) + ' ' + (c.type || 'VARCHAR(255)');
           if (c.pk && pks.length === 1) col += ' PRIMARY KEY';
@@ -2643,7 +3015,13 @@
           if (c.uniq) col += ' UNIQUE';
           lines.push(col);
           if (c.fk && c.fk.table && c.fk.column) {
-            fks.push('  FOREIGN KEY (' + sqlIdent(c.name) + ') REFERENCES ' + sqlIdent(c.fk.table) + ' (' + sqlIdent(c.fk.column) + ')');
+            const gk = (schemaGroupKey(c) || ('c:' + c.name)) + '|' + sqlIdent(c.fk.table);
+            if (!fkByKey[gk]) {
+              fkByKey[gk] = { table: sqlIdent(c.fk.table), cols: [], refs: [] };
+              fkOrder.push(fkByKey[gk]);
+            }
+            fkByKey[gk].cols.push(sqlIdent(c.name));
+            fkByKey[gk].refs.push(sqlIdent(c.fk.column));
           }
         });
         if (pks.length > 1) {
@@ -2654,7 +3032,9 @@
             lines.push('  UNIQUE (' + grp.map(sqlIdent).join(', ') + ')');
           }
         });
-        fks.forEach(function (fkLine) { lines.push(fkLine); });
+        fkOrder.forEach(function (f) {
+          lines.push('  FOREIGN KEY (' + f.cols.join(', ') + ') REFERENCES ' + f.table + ' (' + f.refs.join(', ') + ')');
+        });
         return 'CREATE TABLE ' + tname + ' (\n' + lines.join(',\n') + '\n);';
       }).join('\n\n');
     }
@@ -3245,6 +3625,7 @@
           break;
         }
         case 'export-sql': {
+          if (window.DDB && DDB.sqlUnlocked && !DDB.sqlUnlocked()) break;
           const sql = schemaSqlOf(state.schema);
           if (!sql) { ui.toast('没有可导出的 SQL', 'warn'); break; }
           io.download(fileBaseName() + '.sql', sql + '\n', 'application/sql');
@@ -3365,9 +3746,24 @@
           if (ent.fks.some(function (f) { return f.refEntityId === refEntityId && f.refAttrId === refAttrId && f.relId === relId; })) {
             ui.toast('这个外键已经存在', 'warn'); break;
           }
-          ent.fks.push({ id: uid('fk'), refEntityId: refEntityId, refAttrId: refAttrId, relId: relId });
+          ent.fks.push({
+            id: uid('fk'),
+            refEntityId: refEntityId,
+            refAttrId: refAttrId,
+            relId: relId,
+            inPk: keyAttrList(ent).length === 0
+          });
           commitChange(); refresh();
           ui.toast('已添加外键 ' + ref.name + ' → ' + target.name, 'ok');
+          break;
+        }
+        case 'toggle-fk-pk': {
+          const ent = getEntity(d.entityId);
+          if (!ent) break;
+          const fk = (ent.fks || []).find(function (f) { return f.id === d.fkId; });
+          if (!fk) break;
+          fk.inPk = !fkIsIdentifying(ent, fk);
+          commitChange(); refresh({ keepInspector: true });
           break;
         }
         case 'del-fk': {

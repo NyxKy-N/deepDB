@@ -38,27 +38,98 @@
     return v ? v + '-' : '';
   }
 
+  function fkGroupKey(a) {
+    if (!a || !a.fk) return null;
+    if (a._fkGroup) return 'manual:' + a._fkGroup;
+    if (a._fk && a._fk.group) return 'ref:' + a._fk.group;
+    if (a._fk && a._fk.table) return 'tbl:' + sqlName(a._fk.table);
+    return null;
+  }
+
+  function groupAttrsByFk(attrs) {
+    var counts = {};
+    (attrs || []).forEach(function (a) {
+      var k = fkGroupKey(a);
+      if (k) counts[k] = (counts[k] || 0) + 1;
+    });
+    var groups = {};
+    var out = [];
+    (attrs || []).forEach(function (a) {
+      var k = fkGroupKey(a);
+      if (k && counts[k] > 1) {
+        if (!groups[k]) {
+          groups[k] = { type: 'fkGroup', attrs: [], table: a._fk && a._fk.table ? sqlName(a._fk.table) : '' };
+          out.push(groups[k]);
+        }
+        groups[k].attrs.push(a);
+      } else {
+        out.push({ type: 'single', attr: a });
+      }
+    });
+    return out;
+  }
+
+  function collectTableFkRefs(t) {
+    var order = [];
+    var byKey = {};
+    (t.attrs || []).forEach(function (a) {
+      if (!(a._fk && a._fk.table && a._fk.column)) return;
+      var target = sqlName(a._fk.table);
+      var k = (fkGroupKey(a) || ('col:' + a.name)) + '|' + target;
+      if (!byKey[k]) {
+        byKey[k] = { target: target, cols: [], refs: [] };
+        order.push(byKey[k]);
+      }
+      byKey[k].cols.push(a.name);
+      byKey[k].refs.push(a._fk.column);
+    });
+    return order;
+  }
+
+  function tableNotationParts(t) {
+    var attrs = t.attrs || [];
+    var pkAttrs = attrs.filter(function (a) { return a.pk; });
+    var restAttrs = attrs.filter(function (a) { return !a.pk; });
+    var parts = [];
+    if (pkAttrs.length === 1) {
+      var p = pkAttrs[0];
+      parts.push(p.name + '(PK)' + (p.fk ? '(FK)' : '') + (p._uniq ? '(UQ)' : ''));
+    } else if (pkAttrs.length > 1) {
+      var pkInner = groupAttrsByFk(pkAttrs).map(function (item) {
+        if (item.type === 'fkGroup') {
+          return '(' + item.attrs.map(function (a) { return a.name; }).join(', ') + ')(FK)';
+        }
+        return item.attr.name + (item.attr.fk ? '(FK)' : '');
+      }).join(', ');
+      parts.push('(' + pkInner + ')(PK)');
+    }
+    groupAttrsByFk(restAttrs).forEach(function (item) {
+      if (item.type === 'fkGroup') {
+        parts.push('(' + item.attrs.map(function (a) { return a.name; }).join(', ') + ')(FK)');
+      } else {
+        var a = item.attr;
+        parts.push(a.name + (a.fk ? '(FK)' : '') + (a._uniq ? '(UQ)' : ''));
+      }
+    });
+    return parts;
+  }
+
   function textOf(tables, modelName) {
     var list = (tables || []).filter(function (t) { return t.name || t.attrs.length; });
     if (!list.length) return '';
     var lines = [];
     if (modelName) lines.push('-- Relational Schema: ' + modelName, '');
     list.forEach(function (t) {
-      var cols = t.attrs.map(function (a) {
-        var tags = [];
-        if (a.pk) tags.push('PK');
-        if (a.fk) tags.push('FK');
-        if (a._uniq) tags.push('UNIQUE');
-        return a.name + (tags.length ? ' [' + tags.join(', ') + ']' : '');
-      }).join(', ');
-      lines.push((t.name || '?') + ' (' + cols + ')');
+      lines.push((t.name || '?') + ' (' + tableNotationParts(t).join(', ') + ')');
     });
     var fkLines = [];
     var uqLines = [];
     list.forEach(function (t) {
-      t.attrs.forEach(function (a) {
-        if (a._fk && a._fk.table && a._fk.column) {
-          fkLines.push('  ' + (t.name || '?') + '.' + a.name + ' -> ' + sqlName(a._fk.table) + '.' + a._fk.column);
+      collectTableFkRefs(t).forEach(function (f) {
+        if (f.cols.length > 1) {
+          fkLines.push('  ' + (t.name || '?') + ' (' + f.cols.join(', ') + ') -> ' + f.target + ' (' + f.refs.join(', ') + ')');
+        } else {
+          fkLines.push('  ' + (t.name || '?') + '.' + f.cols[0] + ' -> ' + f.target + '.' + f.refs[0]);
         }
       });
       var singleUq = t.attrs.filter(function (a) { return a._uniq; }).map(function (a) { return a.name; });
@@ -80,7 +151,7 @@
 
   function sqlName(name) { return String(name || '').replace(/[^A-Za-z0-9_]+/g, '_').toUpperCase(); }
 
-  /* Real CREATE TABLE DDL: types and FK targets travel with the translated schema. */
+  /* Real CREATE TABLE DDL: types and grouped FK constraints travel with the translated schema. */
   function ddlOf(tables, modelName) {
     var valid = (tables || []).filter(function (t) { return t.name && t.attrs.length; });
     if (!valid.length) return '';
@@ -94,14 +165,17 @@
         if (a._nn && !(a.pk && pkCount === 1)) col += ' NOT NULL';
         if (a._uniq) col += ' UNIQUE';
         lines.push(col);
-        if (a._fk && a._fk.table && a._fk.column) {
-          fks.push('  CONSTRAINT fk_' + String(t.name).toLowerCase() + '_' + String(a.name).toLowerCase() +
-            ' FOREIGN KEY (' + a.name + ') REFERENCES ' + sqlName(a._fk.table) + ' (' + a._fk.column + ')');
-        }
       });
       if (pkCount > 1) lines.push('  PRIMARY KEY (' + t.attrs.filter(function (a) { return a.pk; }).map(function (a) { return a.name; }).join(', ') + ')');
       (t._uniqueGroups || []).forEach(function (grp) {
         if (grp && grp.length) lines.push('  UNIQUE (' + grp.join(', ') + ')');
+      });
+      var seenFkNames = {};
+      collectTableFkRefs(t).forEach(function (f) {
+        var base = 'fk_' + String(t.name).toLowerCase() + '_' + String(f.cols.length > 1 ? f.target : f.cols[0]).toLowerCase();
+        seenFkNames[base] = (seenFkNames[base] || 0) + 1;
+        var cname = seenFkNames[base] > 1 ? base + '_' + seenFkNames[base] : base;
+        fks.push('  CONSTRAINT ' + cname + ' FOREIGN KEY (' + f.cols.join(', ') + ') REFERENCES ' + f.target + ' (' + f.refs.join(', ') + ')');
       });
       if (fks.length) lines = lines.concat(fks);
       return 'CREATE TABLE ' + name + ' (\n' + lines.join(',\n') + '\n);';
@@ -113,25 +187,50 @@
     var valid = (tables || []).filter(function (t) { return t.name || t.attrs.length; });
     if (!valid.length) return '';
     var out = ['# Relational Schema' + (modelName ? ': ' + modelName : ''), ''];
+    var plain = valid.map(function (t) { return (t.name || '?') + ' (' + tableNotationParts(t).join(', ') + ')'; }).join('\n');
+    out.push('```text', plain, '```', '');
     valid.forEach(function (t) {
-      var cols = t.attrs.map(function (a) {
-        var name = a.pk ? ('<u>' + a.name + '</u>') : a.name;
-        var sup = a.fk ? '<sup>FK</sup>' : '';
-        return name + sup;
-      }).join(', ');
-      out.push('- **' + (t.name || '?') + '**(' + cols + ')');
+      var attrs = t.attrs || [];
+      var pkAttrs = attrs.filter(function (a) { return a.pk; });
+      var restAttrs = attrs.filter(function (a) { return !a.pk; });
+      var segs = [];
+      if (pkAttrs.length === 1) {
+        var p = pkAttrs[0];
+        segs.push('<u>' + p.name + '</u><sup>PK' + (p.fk ? ', FK' : '') + '</sup>');
+      } else if (pkAttrs.length > 1) {
+        var pkList = groupAttrsByFk(pkAttrs).map(function (item) {
+          if (item.type === 'fkGroup') {
+            return '(<u>' + item.attrs.map(function (a) { return a.name; }).join(', ') + '</u>)<sup>FK</sup>';
+          }
+          return '<u>' + item.attr.name + '</u>' + (item.attr.fk ? '<sup>FK</sup>' : '');
+        }).join(', ');
+        segs.push('(' + pkList + ')<sup>PK</sup>');
+      }
+      groupAttrsByFk(restAttrs).forEach(function (item) {
+        if (item.type === 'fkGroup') {
+          segs.push('(' + item.attrs.map(function (a) { return a.name; }).join(', ') + ')<sup>FK</sup>');
+        } else {
+          var a = item.attr;
+          segs.push(a.name + (a.fk ? '<sup>FK</sup>' : '') + (a._uniq ? '<sup>UQ</sup>' : ''));
+        }
+      });
+      out.push('- **' + (t.name || '?') + '** (' + segs.join(', ') + ')');
     });
     var fkLines = [];
     valid.forEach(function (t) {
-      t.attrs.forEach(function (a) {
-        if (a._fk && a._fk.table && a._fk.column) {
-          fkLines.push('- `' + (t.name || '?') + '.' + a.name + '` -> `' + sqlName(a._fk.table) + '.' + a._fk.column + '`');
+      collectTableFkRefs(t).forEach(function (f) {
+        if (f.cols.length > 1) {
+          fkLines.push('- `' + (t.name || '?') + ' (' + f.cols.join(', ') + ')` -> `' + f.target + ' (' + f.refs.join(', ') + ')`');
+        } else {
+          fkLines.push('- `' + (t.name || '?') + '.' + f.cols[0] + '` -> `' + f.target + '.' + f.refs[0] + '`');
         }
       });
     });
     if (fkLines.length) out.push('', '## Foreign Keys', '', fkLines.join('\n'));
-    var ddl = ddlOf(tables, modelName);
-    if (ddl) out.push('', '## SQL DDL', '', '```sql', ddl, '```');
+    if (window.DDB && DDB.sqlUnlocked && DDB.sqlUnlocked()) {
+      var ddl = ddlOf(tables, modelName);
+      if (ddl) out.push('', '## SQL DDL', '', '```sql', ddl, '```');
+    }
     return out.join('\n');
   }
 
@@ -141,12 +240,15 @@
       '<div class="tool tr-tool">',
       '<div class="tool-bar">',
       '<div class="tool-title">translatER <span class="tool-mode">ER → schema</span></div>',
-      '<span class="sep"></span>',
-      '<button class="btn btn--sm" data-tr="new">New</button>',
-      '<button class="btn btn--sm btn--primary" data-tr="translate">Translate</button>',
-      '<button class="btn btn--sm" data-tr="sample">Sample ER</button>',
-      '<button class="btn btn--sm" data-tr="open">Open saved ER</button>',
-      '<button class="btn btn--sm" data-tr="import">Import JSON</button>',
+      '<details class="dd-file-menu"><summary class="btn btn--sm dd-file-sum" aria-label="File"><span>File</span><i class="df-caret">▾</i></summary>',
+      '<div class="dd-file-pop">',
+      '<button type="button" class="btn btn--sm" data-tr="new">New</button>',
+      '<button type="button" class="btn btn--sm" data-tr="sample">Sample ER</button>',
+      '<button type="button" class="btn btn--sm" data-tr="open">Open saved ER</button>',
+      '<button type="button" class="btn btn--sm" data-tr="import">Import JSON</button>',
+      '</div></details>',
+      '<span class="sep" data-sql-feature="translate"></span>',
+      '<button class="btn btn--sm btn--primary" data-tr="translate" data-sql-feature="translate">Translate</button>',
       '<span class="spacer"></span>',
       '<button class="btn btn--sm" data-tr="done">Done</button>',
       '</div>',
@@ -156,7 +258,7 @@
       '<button class="btn btn--sm" data-tr="add-table">+ Table</button>',
       '<button class="btn btn--sm" data-tr="copy">Copy</button>',
       '<button class="btn btn--sm" data-tr="download">Download</button>',
-      '<button class="btn btn--sm" data-tr="download-sql" title="Download SQL DDL">SQL</button>',
+      '<button class="btn btn--sm" data-tr="download-sql" data-sql-feature="export-sql" title="Download SQL DDL">SQL</button>',
       '<button class="btn btn--sm" data-tr="download-md" title="Download Markdown">MD</button>',
       '</div></div>',
       '<div class="tr-table-list" id="trTables"></div>',
@@ -165,19 +267,19 @@
       '  <div class="tr-out-bar">',
       '    <div class="tr-out-tabs" role="tablist">',
       '      <button type="button" class="tr-out-tab active" data-tr-out="schema" role="tab" aria-selected="true">Schema</button>',
-      '      <button type="button" class="tr-out-tab" data-tr-out="sql" role="tab" aria-selected="false">SQL DDL</button>',
+      '      <button type="button" class="tr-out-tab" data-tr-out="sql" data-sql-feature="sql-ddl" role="tab" aria-selected="false">SQL DDL</button>',
       '    </div>',
       '    <button type="button" class="btn btn--sm" data-tr="copy">Copy</button>',
       '  </div>',
       '  <div class="tr-out-schema" id="trOutSchema"></div>',
-      '  <pre class="tr-out tr-out-sql hidden" id="trOutSql"></pre>',
+      '  <pre class="tr-out tr-out-sql hidden" id="trOutSql" data-sql-feature="sql-ddl"></pre>',
       '</div>',
       '</section></div></div>',
       '<div class="tr-chip-menu" id="trMenu" hidden></div>'
     ].join('');
     var $ = function (s) { return root.querySelector(s); };
     var srcEl = $('#trSrc'), tablesEl = $('#trTables'), doneEl = $('#trDone'), outSchemaEl = $('#trOutSchema'), outSqlEl = $('#trOutSql'), nameEl = $('#trModelName'), menuEl = $('#trMenu');
-    var CHIP_POP = { scale: 0.18, shift: 1, open: 220, close: 180 };
+    var CHIP_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
 
     function tableById(id) { return state.tables.filter(function (t) { return t.id === id; })[0] || null; }
     function names() {
@@ -198,7 +300,7 @@
     function renderSrc() {
       nameEl.textContent = state.model ? (state.model.name || '—') : '—';
       if (!state.model) {
-        srcEl.innerHTML = '<div class="tr-empty"><b>No model loaded yet</b><span>Load a sample, open a saved ER, import JSON, or press New to start from scratch.</span></div>';
+        srcEl.innerHTML = '<div class="tr-empty"><b>No model loaded yet</b><span>Use the File menu (Sample ER, Open saved ER, Import JSON), or start typing tables on the right.</span></div>';
         return;
       }
       var html = '';
@@ -342,8 +444,14 @@
       tablesEl.querySelectorAll('.tr-chips').forEach(function (box) {
         var line = box.querySelector('.tr-pk-line'); if (!line) return;
         var chipsEl = Array.prototype.slice.call(box.querySelectorAll('.tr-chip.pk'));
+        box.classList.remove('is-pk-wrapped');
         if (!chipsEl.length) { line.style.display = 'none'; return; }
         var b = box.getBoundingClientRect(), f = chipsEl[0].getBoundingClientRect(), l = chipsEl[chipsEl.length - 1].getBoundingClientRect();
+        if (Math.abs(l.top - f.top) > 6) {
+          line.style.display = 'none';
+          box.classList.add('is-pk-wrapped');
+          return;
+        }
         line.style.display = 'block';
         line.style.left = (f.left - b.left) + 'px';
         line.style.width = Math.max(10, l.right - f.left) + 'px';
@@ -355,9 +463,11 @@
     function openMenu(t, a, anchor) {
       menuFor = { t: t, a: a };
       menuEl.hidden = false;
+      var fkCount = (t.attrs || []).filter(function (x) { return x.fk; }).length;
       menuEl.innerHTML = '<div class="tr-chip-menu-head">' + esc(a.name) + '</div>' +
         '<button type="button" class="tr-menu-item' + (a.pk ? ' on' : '') + '" data-chip-act="pk">' + (a.pk ? 'Unset PK' : 'Set PK') + '</button>' +
         '<button type="button" class="tr-menu-item' + (a.fk ? ' on' : '') + '" data-chip-act="fk">' + (a.fk ? 'Unset FK' : 'Set FK') + '</button>' +
+        (a.fk && fkCount > 1 ? '<button type="button" class="tr-menu-item' + (a._fkGroup ? ' on' : '') + '" data-chip-act="fk-group">' + (a._fkGroup ? 'Ungroup FK (' + esc(a._fkGroup) + ')' : 'Group FK') + '</button>' : '') +
         '<button type="button" class="tr-menu-item danger" data-chip-act="del">Delete attribute</button>';
       menuEl.hidden = false;
       var r = anchor.getBoundingClientRect();
@@ -384,7 +494,23 @@
     menuEl.addEventListener('click', function (e) {
       var b = e.target.closest('[data-chip-act]'); if (!b || !menuFor) return;
       var act = b.getAttribute('data-chip-act'), t = menuFor.t, a = menuFor.a;
-      if (act === 'pk') { a.pk = !a.pk; if (a.pk) a._ord = Date.now(); } else if (act === 'fk') { a.fk = !a.fk; if (a.fk) a._ord = Date.now(); }
+      if (act === 'pk') { a.pk = !a.pk; if (a.pk) a._ord = Date.now(); }
+      else if (act === 'fk') { a.fk = !a.fk; if (!a.fk) a._fkGroup = ''; if (a.fk) a._ord = Date.now(); }
+      else if (act === 'fk-group') {
+        if (a._fkGroup) {
+          a._fkGroup = '';
+        } else {
+          hideMenu();
+          ui.prompt({ title: 'Composite FK group', label: 'Group name (same label groups FK attributes together)', value: a._fkGroup || 'FK1' }).then(function (v) {
+            if (v == null) return;
+            var g = String(v).trim();
+            if (!g) return;
+            a._fkGroup = g; state.checked = false;
+            renderTables(); renderOut(); clear();
+          });
+          return;
+        }
+      }
       else if (act === 'del') {
         hideMenu();
         ui.confirm({ title: 'Delete attribute', message: 'Delete attribute "' + a.name + '"?', okLabel: 'Delete', danger: true }).then(function (ok) {
@@ -415,7 +541,7 @@
             _uniq: !!c.uniq,
             _type: c.type || '',
             _nn: !!c.nn,
-            _fk: (c.fk && typeof c.fk === 'object') ? { table: c.fk.table || '', column: c.fk.column || '' } : null,
+            _fk: (c.fk && typeof c.fk === 'object') ? { table: c.fk.table || '', column: c.fk.column || '', group: c.fk.group || '' } : null,
             _ord: tb.attrs.length
           });
         });
@@ -427,30 +553,64 @@
       ui.toast('Translated ' + state.tables.length + ' tables', 'ok');
     }
 
-    function renderOut() {
+    function attrHtml(a) {
+      var cls = ['tr-rel-attr'];
+      if (a.pk) cls.push('tr-rel-pk');
+      if (a.fk) cls.push('tr-rel-fk');
+      var tip = a._fk && a._fk.table ? (' title="FK → ' + esc(sqlName(a._fk.table) + '.' + a._fk.column) + '"') : '';
+      var tags = '';
+      if (!a.pk && a.fk) tags += '<sup>(FK)</sup>';
+      else if (a.pk && a.fk) tags += '<sup>(FK)</sup>';
+      if (a._uniq) tags += '<sup>UQ</sup>';
+      return '<span class="' + cls.join(' ') + '"' + tip + '>' + esc(a.name) + tags + '</span>';
+    }
+
+    function renderOut(animateSwitch) {
       var modelName = state.model ? state.model.name : '';
       var valid = state.tables.filter(function (t) { return t.name || t.attrs.length; });
       if (!valid.length) {
         outSchemaEl.innerHTML = '<div class="tr-out-empty">(empty)</div>';
       } else {
         var relHtml = valid.map(function (t) {
-          var cols = t.attrs.map(function (a) {
-            var cls = ['tr-rel-attr'];
-            if (a.pk) cls.push('tr-rel-pk');
-            if (a.fk) cls.push('tr-rel-fk');
-            var tip = a._fk && a._fk.table ? (' title="FK → ' + esc(sqlName(a._fk.table) + '.' + a._fk.column) + '"') : '';
-            var sup = a.fk ? '<sup>FK</sup>' : '';
-            var uq = a._uniq ? '<sup>UQ</sup>' : '';
-            return '<span class="' + cls.join(' ') + '"' + tip + '>' + esc(a.name) + sup + uq + '</span>';
-          }).join('<span class="tr-rel-sep">, </span>');
-          return '<div class="tr-rel-line"><span class="tr-rel-name">' + esc(t.name || '?') + '</span><span class="tr-rel-p">(</span>' + cols + '<span class="tr-rel-p">)</span></div>';
+          var attrs = t.attrs || [];
+          var pkAttrs = attrs.filter(function (a) { return a.pk; });
+          var restAttrs = attrs.filter(function (a) { return !a.pk; });
+          var segs = [];
+          if (pkAttrs.length === 1) {
+            var p = pkAttrs[0];
+            var pTip = p._fk && p._fk.table ? (' title="FK → ' + esc(sqlName(p._fk.table) + '.' + p._fk.column) + '"') : '';
+            segs.push('<span class="tr-rel-attr tr-rel-pk' + (p.fk ? ' tr-rel-fk' : '') + '"' + pTip + '>' + esc(p.name) + '<span class="tr-rel-tag">(PK)' + (p.fk ? '(FK)' : '') + '</span></span>');
+          } else if (pkAttrs.length > 1) {
+            var pkInner = groupAttrsByFk(pkAttrs).map(function (item) {
+              if (item.type === 'fkGroup') {
+                var inner = item.attrs.map(function (a) { return '<span class="tr-rel-attr tr-rel-pk tr-rel-fk">' + esc(a.name) + '</span>'; }).join('<span class="tr-rel-sep">, </span>');
+                return '<span class="tr-rel-fk-grp">(<span class="tr-rel-grp-in">' + inner + '</span>)<span class="tr-rel-tag">(FK)</span></span>';
+              }
+              return attrHtml(item.attr);
+            }).join('<span class="tr-rel-sep">, </span>');
+            segs.push('<span class="tr-rel-pk-grp">(<span class="tr-rel-grp-in">' + pkInner + '</span>)<span class="tr-rel-tag">(PK)</span></span>');
+          }
+          groupAttrsByFk(restAttrs).forEach(function (item) {
+            if (item.type === 'fkGroup') {
+              var gTip = item.table ? (' title="FK → ' + esc(item.table + ' (' + item.attrs.map(function (a) { return a._fk ? a._fk.column : a.name; }).join(', ') + ')') + '"') : '';
+              var inner = item.attrs.map(function (a) { return '<span class="tr-rel-attr tr-rel-fk">' + esc(a.name) + '</span>'; }).join('<span class="tr-rel-sep">, </span>');
+              segs.push('<span class="tr-rel-fk-grp"' + gTip + '>(<span class="tr-rel-grp-in">' + inner + '</span>)<span class="tr-rel-tag">(FK)</span></span>');
+            } else {
+              var a = item.attr;
+              var aTip = a._fk && a._fk.table ? (' title="FK → ' + esc(sqlName(a._fk.table) + '.' + a._fk.column) + '"') : '';
+              segs.push('<span class="tr-rel-attr' + (a.fk ? ' tr-rel-fk' : '') + '"' + aTip + '>' + esc(a.name) + (a.fk ? '<span class="tr-rel-tag">(FK)</span>' : '') + (a._uniq ? '<span class="tr-rel-tag">(UQ)</span>' : '') + '</span>');
+            }
+          });
+          return '<div class="tr-rel-line"><span class="tr-rel-name">' + esc(t.name || '?') + '</span> <span class="tr-rel-p">(</span>' + segs.join('<span class="tr-rel-sep">, </span>') + '<span class="tr-rel-p">)</span></div>';
         }).join('');
         var fkRows = [];
         var uqRows = [];
         valid.forEach(function (t) {
-          t.attrs.forEach(function (a) {
-            if (a._fk && a._fk.table && a._fk.column) {
-              fkRows.push('<div><code>' + esc((t.name || '?') + '.' + a.name) + '</code> → <code>' + esc(sqlName(a._fk.table) + '.' + a._fk.column) + '</code></div>');
+          collectTableFkRefs(t).forEach(function (f) {
+            if (f.cols.length > 1) {
+              fkRows.push('<div><code>' + esc((t.name || '?') + ' (' + f.cols.join(', ') + ')') + '</code> → <code>' + esc(f.target + ' (' + f.refs.join(', ') + ')') + '</code></div>');
+            } else {
+              fkRows.push('<div><code>' + esc((t.name || '?') + '.' + f.cols[0]) + '</code> → <code>' + esc(f.target + '.' + f.refs[0]) + '</code></div>');
             }
           });
           var sUq = t.attrs.filter(function (a) { return a._uniq; }).map(function (a) { return a.name; });
@@ -466,8 +626,13 @@
       var ddl = ddlOf(state.tables, modelName);
       outSqlEl.textContent = ddl || '-- (empty)';
       outSqlEl.classList.toggle('is-empty', !ddl);
-      outSchemaEl.classList.toggle('hidden', state.outMode !== 'schema');
-      outSqlEl.classList.toggle('hidden', state.outMode !== 'sql');
+      var targetEl = state.outMode === 'sql' ? outSqlEl : outSchemaEl;
+      if (animateSwitch && ui.switchPanel) {
+        ui.switchPanel([outSchemaEl, outSqlEl], targetEl);
+      } else {
+        outSchemaEl.classList.toggle('hidden', state.outMode !== 'schema');
+        outSqlEl.classList.toggle('hidden', state.outMode !== 'sql');
+      }
       root.querySelectorAll('[data-tr-out]').forEach(function (tab) {
         var on = tab.getAttribute('data-tr-out') === state.outMode;
         tab.classList.toggle('active', on);
@@ -573,11 +738,17 @@
       } catch (e) { ui.toast('Could not parse the JSON', 'err'); }
     }
 
+    function isSqlUnlocked() { return !!(window.DDB && DDB.sqlUnlocked && DDB.sqlUnlocked()); }
+
     root.addEventListener('click', function (e) {
       var outTab = e.target.closest('[data-tr-out]');
       if (outTab) {
-        state.outMode = outTab.getAttribute('data-tr-out') === 'sql' ? 'sql' : 'schema';
-        renderOut();
+        var nextMode = outTab.getAttribute('data-tr-out') === 'sql' ? 'sql' : 'schema';
+        if (nextMode === 'sql' && !isSqlUnlocked()) return;
+        if (nextMode !== state.outMode) {
+          state.outMode = nextMode;
+          renderOut(true);
+        }
         return;
       }
       var btn = e.target.closest('[data-tr]'); if (!btn) return;
@@ -586,7 +757,7 @@
       var prefix = safeFileBase(modelName);
       if (act === 'new') { state.tables = []; clear(); renderTables(); renderOut(); ui.toast('New empty schema', 'ok'); }
       else if (act === 'sample') { loadModel(sampleModel()); ui.toast('Sample ER model loaded', 'ok'); }
-      else if (act === 'translate') translateAll();
+      else if (act === 'translate') { if (!isSqlUnlocked()) return; translateAll(); }
       else if (act === 'add-table') {
         addTable(''); renderTables();
         requestAnimationFrame(function () { var a = tablesEl.querySelectorAll('[data-table-name]'); if (a.length) a[a.length - 1].focus(); });
@@ -605,6 +776,7 @@
         DDB.io.download(prefix + 'schema.txt', txt + '\n', 'text/plain');
       }
       else if (act === 'download-sql') {
+        if (!isSqlUnlocked()) return;
         var ddl = ddlOf(state.tables, modelName);
         if (!ddl) { ui.toast('Nothing to export yet', 'warn'); return; }
         DDB.io.download(prefix + 'schema.sql', ddl + '\n', 'application/sql');
@@ -624,6 +796,13 @@
       loadModel(model);
       ui.toast('Loaded model from designER', 'ok');
     }
+
+    window.addEventListener('ddb:sql-unlock', function () {
+      if (!isSqlUnlocked() && state.outMode === 'sql') {
+        state.outMode = 'schema';
+        renderOut(false);
+      }
+    });
 
     addTable('');
     renderTables(); renderSrc(); renderOut();

@@ -296,7 +296,7 @@ const ROUTES = {
       '  <div class="about-grid">',
       '    <article class="about-card">',
       '      <div class="about-card-head">',
-      '        <img class="about-avatar" src="assets/img/avatar.jpg" alt="NyxKy" loading="lazy">',
+      '        <img class="about-avatar" data-author-avatar src="assets/img/avatar.jpg" alt="NyxKy" loading="lazy">',
       '        <div><div class="about-label">AUTHOR</div><h2>NyxKy</h2></div>',
       '      </div>',
       '      <p>Designs and codes deepDB. Draws ER models for fun, then argues with the foreign-key checker.</p>',
@@ -319,7 +319,7 @@ const ROUTES = {
       '    </article>',
       '  </div>',
       '  <div class="about-table">',
-      '    <div class="about-row"><b>WHAT IT IS</b><span>A pure-static teaching site for relational and document models — no build step, no server, no upload. Models stay in your browser.</span></div>',,
+      '    <div class="about-row"><b>WHAT IT IS</b><span>A pure-static teaching site for relational and document models — no build step, no server, no upload. Models stay in your browser.</span></div>',
       '    <div class="about-row"><b>STACK</b><span>Vanilla HTML / CSS / JavaScript. Classic scripts, localStorage drafts, CSS-first motion. Fonts: Anton, Space Grotesk, Instrument Serif.</span></div>',
       '    <div class="about-row"><b>INSPIRATION</b><span>Tool set modelled on <a href="https://designerdb.io/#tools" target="_blank" rel="noopener">designerdb.io</a>; the editorial home language nods to <a href="https://altshift.agency/" target="_blank" rel="noopener">altshift.agency</a>.</span></div>',
       '    <div class="about-row"><b>SOURCE</b><span><a href="https://github.com/NyxKy-N/deepDB" target="_blank" rel="noopener">github.com/NyxKy-N/deepDB</a> · <a href="https://deepdbweb.vercel.app/#/" target="_blank" rel="noopener">deepdbweb.vercel.app</a></span></div>',
@@ -350,7 +350,7 @@ const ROUTES = {
       '    <a class="dd-link" href="#/tools/er" data-menu-nav><span class="dd-num">01</span><b>designER</b><i>↗</i></a>',
       '    <a class="dd-link" href="#/tools/translater" data-menu-nav><span class="dd-num">02</span><b>translatER</b><i>↗</i></a>',
       '    <a class="dd-link" href="#/tools/noer" data-menu-nav><span class="dd-num">03</span><b>noER</b><i>↗</i></a>',
-      '    <a class="dd-link" href="#/tools/ra" data-menu-nav><span class="dd-num">04</span><b>designQT</b><i>↗</i></a>',,
+      '    <a class="dd-link" href="#/tools/ra" data-menu-nav><span class="dd-num">04</span><b>designQT</b><i>↗</i></a>',
       '  </div>',
       '  <div class="dd-menu-foot">',
       '    <button type="button" class="dd-link" data-menu-settings><span class="dd-num">05</span><b>Settings</b><i>↗</i></button>',
@@ -831,19 +831,11 @@ const ROUTES = {
       view.appendChild(box);
     }
     view.classList.add('view--tool');
-    box.classList.remove('is-enter');
-    void box.offsetWidth;
-    box.classList.add('is-enter');
-    clearTimeout(box._enterTimer);
-    box._enterTimer = setTimeout(function () { box.classList.remove('is-enter'); }, 520);
     window.scrollTo(0, 0);
     window.dispatchEvent(new Event('resize'));
   }
 
-  let revealTicking = false;
-  let revealHome = null;
-
-
+  let prevRouteKey = null;
 
   function render() {
     const route = parseRoute();
@@ -858,8 +850,7 @@ const ROUTES = {
     renderNow();
   }
 
-  function renderNow() {
-    const route = parseRoute();
+  function applyRouteDom(route) {
     if (altUnmount) { try { altUnmount(); } catch (e) {} altUnmount = null; }
     view.classList.remove('view--althome');
     document.body.setAttribute('data-route', route.key);
@@ -874,14 +865,53 @@ const ROUTES = {
     ensureHeaderMenu();
     bindMenuTriggers();
     syncLangChips();
-    view.classList.remove('is-entering');
-    void view.offsetWidth;
-    view.classList.add('is-entering');
-    window.clearTimeout(render._enterTimer);
-    render._enterTimer = window.setTimeout(function () {
-      view.classList.remove('is-entering');
-    }, 320);
     syncMeta();
+  }
+
+  function routeFocus(route) {
+    if (!route || route.key === 'home' || !prevRouteKey || prevRouteKey === route.key) return;
+    if (!view) return;
+    if (!view.hasAttribute('tabindex')) view.setAttribute('tabindex', '-1');
+    try { view.focus({ preventScroll: true }); } catch (err) {}
+  }
+
+  function renderNow() {
+    const route = parseRoute();
+    const isRouteChange = !!prevRouteKey && prevRouteKey !== route.key;
+    const noMotion = document.documentElement.getAttribute('data-motion') === 'off';
+    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const canVT = isRouteChange && prevRouteKey !== 'home' && route.key !== 'home' &&
+      typeof document.startViewTransition === 'function' && !noMotion && !reduceMotion;
+
+    if (canVT) {
+      view.style.viewTransitionName = 'ddb-workspace';
+      try {
+        const vt = document.startViewTransition(function () {
+          applyRouteDom(route);
+        });
+        vt.finished.finally(function () {
+          view.style.viewTransitionName = '';
+          routeFocus(route);
+          prevRouteKey = route.key;
+        });
+        return;
+      } catch (err) {
+        view.style.viewTransitionName = '';
+      }
+    }
+
+    applyRouteDom(route);
+    if (!noMotion) {
+      view.classList.remove('is-entering');
+      void view.offsetWidth;
+      view.classList.add('is-entering');
+      window.clearTimeout(render._enterTimer);
+      render._enterTimer = window.setTimeout(function () {
+        view.classList.remove('is-entering');
+      }, 240);
+    }
+    routeFocus(route);
+    prevRouteKey = route.key;
   }
 
 
@@ -956,11 +986,39 @@ const ROUTES = {
   window.addEventListener('hashchange', render);
   if (!location.hash) location.replace('#/');
   render();
+
+  /* Triple-click About author avatar to reveal/hide Translate, Export SQL, and SQL DDL */
+  (function wireAuthorEasterEgg() {
+    let taps = 0;
+    let lastTap = 0;
+    document.addEventListener('click', function (e) {
+      const av = e.target && e.target.closest ? e.target.closest('[data-author-avatar]') : null;
+      if (!av) { taps = 0; return; }
+      const now = Date.now();
+      taps = (now - lastTap <= 900) ? taps + 1 : 1;
+      lastTap = now;
+      if (taps < 3) return;
+      taps = 0;
+      const next = !(DDB.sqlUnlocked && DDB.sqlUnlocked());
+      if (DDB.setSqlUnlocked) DDB.setSqlUnlocked(next);
+      const reduce = document.documentElement.getAttribute('data-motion') === 'off' ||
+        (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (!reduce && av.animate) {
+        av.animate(
+          [{ transform: 'scale(1)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }],
+          { duration: 240, easing: 'cubic-bezier(.22,1,.36,1)' }
+        );
+      }
+      if (ui && ui.toast) {
+        ui.toast(next ? '已解锁 Translate 与 SQL DDL 选项' : '已隐藏 Translate 与 SQL DDL 选项', next ? 'ok' : 'info');
+      }
+    });
+  })();
 })();
 
 /* file dropdown (details): click toggles, hover opens, 200ms slide/fade, ESC/outside closes */
 (() => {
-  const FILE_POP = { scale: 0.18, shift: 1, open: 280, close: 240 };
+  const FILE_POP = { scale: 0.92, shift: 0.28, open: 200, close: 145 };
   function openFileMenu(d, viaHover) {
     if (!d || d._closing) return;
     clearTimeout(d._leaveT);

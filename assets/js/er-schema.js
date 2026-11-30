@@ -144,6 +144,11 @@ window.ERSCHEMA = (function () {
     });
     return out;
   }
+  function fkIsIdentifying(fk, hasOwnKey) {
+    if (!fk) return false;
+    if (typeof fk.inPk === 'boolean') return fk.inPk;
+    return !hasOwnKey;
+  }
 
   /* ---------------- 检查 ---------------- */
   function checks(model) {
@@ -198,9 +203,10 @@ window.ERSCHEMA = (function () {
         }
         if (!keyAttrs.length) warn('弱实体「' + label + '」没有设置部分键（部分键用于区分同一所有者下的实例）。', target);
       } else if (!pm[ent.id]) {
+        const idFks = extFks.filter(function (x) { return fkIsIdentifying(x.fk, keyAttrs.length > 0); });
         if (!keyAttrs.length) {
-          if (extFks.length) {
-            const names = extFks.map(function (x) { return x.target.name + '.' + x.ref.name; }).join(', ');
+          if (idFks.length || extFks.length) {
+            const names = (idFks.length ? idFks : extFks).map(function (x) { return x.target.name + '.' + x.ref.name; }).join(', ');
             info(tr(
               '实体「' + label + '」没有自有主键属性，主键由外键（' + names + '）充当。',
               'Entity "' + label + '" has no key attribute of its own; its foreign key (' + names + ') acts as the primary key.',
@@ -209,8 +215,10 @@ window.ERSCHEMA = (function () {
           } else {
             err('实体「' + label + '」缺少主键（请勾选一个属性为「主键」）。', target);
           }
-        } else if (keyAttrs.length > 1) {
-          info('实体「' + label + '」使用复合主键（' + keyAttrs.map(function (a) { return a.name; }).join(', ') + '）。', target);
+        } else if (keyAttrs.length + idFks.length > 1) {
+          const allNames = keyAttrs.map(function (a) { return a.name; })
+            .concat(idFks.map(function (x) { return x.target.name + '.' + x.ref.name; }));
+          info('实体「' + label + '」使用复合主键（' + allNames.join(', ') + '）。', target);
         }
       }
       ent.attributes.forEach(function (a) {
@@ -409,7 +417,7 @@ window.ERSCHEMA = (function () {
           fks.forEach(function (pc) {
             addColumn(table, {
               name: util.lowerFirst(ot.name) + '_' + pc.name, type: pc.type, pk: true, nn: true,
-              fk: { table: ot.name, column: pc.name }, note: '标识关系'
+              fk: { table: ot.name, column: pc.name, group: 'weak:' + ow.rel.id + ':' + ot.name }, note: '标识关系'
             });
           });
           const partials = cols.filter(function (c) { return c.key; });
@@ -427,7 +435,7 @@ window.ERSCHEMA = (function () {
         fks.forEach(function (pc) {
           addColumn(table, {
             name: pc.name, type: pc.type, pk: true, nn: true,
-            fk: { table: pt.name, column: pc.name }, note: '继承自 ' + parent.name
+            fk: { table: pt.name, column: pc.name, group: 'isa:' + parent.id + ':' + pt.name }, note: '继承自 ' + parent.name
           });
         });
         if (fks.length) {
@@ -462,14 +470,22 @@ window.ERSCHEMA = (function () {
 
       if (!pkSet) {
         const keyCols = cols.filter(function (c) { return c.key; });
+        const extFks = validFks(model, ent);
+        const idFks = extFks.filter(function (x) { return fkIsIdentifying(x.fk, keyCols.length > 0); });
         if (keyCols.length) {
           keyCols.forEach(function (c) { addColumn(table, { name: c.name, type: c.type, pk: true, nn: true }); });
-          if (keyCols.length > 1) notes.push('实体「' + ent.name + '」使用复合主键：' + keyCols.map(function (c) { return c.name; }).join(', ') + '。');
+          if (idFks.length) {
+            table._fkPk = idFks.map(function (x) {
+              return { targetEntityId: x.target.id, relId: x.rel.id, refName: x.ref.name, refType: inferType(x.ref.name, x.ref.type) };
+            });
+          } else if (keyCols.length > 1) {
+            notes.push('实体「' + ent.name + '」使用复合主键：' + keyCols.map(function (c) { return c.name; }).join(', ') + '。');
+          }
         } else {
-          const extFks = validFks(model, ent);
-          if (extFks.length) {
-            table._fkPk = extFks.map(function (x) {
-              return { targetEntityId: x.target.id, refName: x.ref.name, refType: inferType(x.ref.name, x.ref.type) };
+          const pickedFks = idFks.length ? idFks : extFks;
+          if (pickedFks.length) {
+            table._fkPk = pickedFks.map(function (x) {
+              return { targetEntityId: x.target.id, relId: x.rel.id, refName: x.ref.name, refType: inferType(x.ref.name, x.ref.type) };
             });
           } else {
             addColumn(table, { name: 'id', type: 'INT', pk: true, nn: true });
@@ -509,7 +525,7 @@ window.ERSCHEMA = (function () {
           const mt = { name: claimTableName(ent.name + '_' + a.name), sourceLabel: '多值复合属性', columns: [], uniqueGroups: [], entityId: ent.id };
           const fks = et ? pkColumnsOf(et) : [];
           fks.forEach(function (pc) {
-            addColumn(mt, { name: util.lowerFirst(et.name) + '_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: et.name, column: pc.name } });
+            addColumn(mt, { name: util.lowerFirst(et.name) + '_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: et.name, column: pc.name, group: 'mv:' + a.id + ':' + et.name } });
           });
           a.children.forEach(function (c) {
             addColumn(mt, { name: c.name, type: inferType(c.name, c.type), pk: true, nn: true });
@@ -523,7 +539,7 @@ window.ERSCHEMA = (function () {
         const fks = et ? pkColumnsOf(et) : [];
         if (et) {
           fks.forEach(function (pc) {
-            addColumn(mt, { name: util.lowerFirst(et.name) + '_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: et.name, column: pc.name } });
+            addColumn(mt, { name: util.lowerFirst(et.name) + '_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: et.name, column: pc.name, group: 'mv:' + a.id + ':' + et.name } });
           });
         }
         addColumn(mt, { name: 'value', type: inferType(a.name, a.type), pk: true, nn: true });
@@ -559,10 +575,11 @@ window.ERSCHEMA = (function () {
           const fks = pkColumnsOf(a.table);
           if (!fks.length) { warnings.push('关系「' + rel.name + '」无法生成外键（目标表没有主键）。'); return; }
           const prefix = (a.p.role && a.p.role.trim()) ? ident(a.p.role) : util.lowerFirst(a.table.name);
+          const grp = 'rel:' + rel.id + ':' + a.p.id + ':' + a.table.name;
           fks.forEach(function (pc) {
             addColumn(a.table, {
               name: prefix + '_' + pc.name, type: pc.type,
-              nn: a.p.min === 1, fk: { table: a.table.name, column: pc.name }, note: '一元关系 ' + rel.name
+              nn: a.p.min === 1, fk: { table: a.table.name, column: pc.name, group: grp }, note: '一元关系 ' + rel.name
             });
           });
           addRelAttributes(a.table, rel);
@@ -573,9 +590,11 @@ window.ERSCHEMA = (function () {
           const fks = pkColumnsOf(a.table);
           if (!fks.length) { warnings.push('关系「' + rel.name + '」无法生成关联表（目标表没有主键）。'); return; }
           const prefix = util.lowerFirst(a.table.name);
+          const grp1 = 'rel:' + rel.id + ':u1:' + a.table.name;
+          const grp2 = 'rel:' + rel.id + ':u2:' + a.table.name;
           fks.forEach(function (pc) {
-            addColumn(jt, { name: prefix + '_1_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: a.table.name, column: pc.name } });
-            addColumn(jt, { name: prefix + '_2_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: a.table.name, column: pc.name } });
+            addColumn(jt, { name: prefix + '_1_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: a.table.name, column: pc.name, group: grp1 } });
+            addColumn(jt, { name: prefix + '_2_' + pc.name, type: pc.type, pk: true, nn: true, fk: { table: a.table.name, column: pc.name, group: grp2 } });
           });
           addRelAttributes(jt, rel);
           dedupe(jt);
@@ -606,10 +625,11 @@ window.ERSCHEMA = (function () {
           if (!otherPk.length) { warnings.push('关系「' + rel.name + '」无法生成外键（' + other.table.name + ' 没有主键）。'); return; }
           const singleUq = otherPk.length === 1;
           const uqGroup = [];
+          const grp = 'rel:' + rel.id + ':' + other.p.id + ':' + other.table.name;
           otherPk.forEach(function (pc) {
             const colRec = addColumn(holder.table, {
               name: fkColName(holder, other, pc, ''), type: pc.type, nn: holder.p.min === 1,
-              uniq: singleUq, fk: { table: other.table.name, column: pc.name }, note: '1:1 ' + rel.name
+              uniq: singleUq, fk: { table: other.table.name, column: pc.name, group: grp }, note: '1:1 ' + rel.name
             });
             if (!singleUq) uqGroup.push(colRec);
           });
@@ -628,6 +648,7 @@ window.ERSCHEMA = (function () {
           [A, B].forEach(function (side, idx) {
             const pk = pkColumnsOf(side.table);
             if (!pk.length) { warnings.push('关系「' + rel.name + '」无法生成关联表（' + side.table.name + ' 没有主键）。'); return; }
+            const grp = 'rel:' + rel.id + ':' + side.p.id + ':' + side.table.name;
             pk.forEach(function (pc) {
               let colName;
               if (side.p.role && side.p.role.trim()) colName = ident(side.p.role) + '_' + pc.name;
@@ -635,7 +656,7 @@ window.ERSCHEMA = (function () {
               else colName = fkName(side.table, pc);
               addColumn(jt, {
                 name: colName, type: pc.type, pk: true, nn: true,
-                fk: { table: side.table.name, column: pc.name }
+                fk: { table: side.table.name, column: pc.name, group: grp }
               });
             });
           });
@@ -651,10 +672,11 @@ window.ERSCHEMA = (function () {
         const many = one === A ? B : A;
         const manyPk = pkColumnsOf(many.table);
         if (!manyPk.length) { warnings.push('关系「' + rel.name + '」无法生成外键（' + many.table.name + ' 没有主键）。'); return; }
+        const grp = 'rel:' + rel.id + ':' + many.p.id + ':' + many.table.name;
         manyPk.forEach(function (pc) {
           addColumn(one.table, {
             name: fkColName(one, many, pc, ''), type: pc.type, nn: one.p.min === 1,
-            fk: { table: many.table.name, column: pc.name }, note: '1:N ' + rel.name
+            fk: { table: many.table.name, column: pc.name, group: grp }, note: '1:N ' + rel.name
           });
         });
         addRelAttributes(one.table, rel);
@@ -674,6 +696,7 @@ window.ERSCHEMA = (function () {
         if (!pk.length) { warnings.push('关系「' + rel.name + '」无法生成关联表（' + side.table.name + ' 没有主键）。'); return; }
         entSeen[side.ent.id] = (entSeen[side.ent.id] || 0) + 1;
         const dup = entCounts[side.ent.id] > 1;
+        const grp = 'rel:' + rel.id + ':' + side.p.id + ':' + side.table.name;
         pk.forEach(function (pc) {
           let colName;
           if (side.p.role && side.p.role.trim()) colName = ident(side.p.role) + '_' + pc.name;
@@ -681,7 +704,7 @@ window.ERSCHEMA = (function () {
           else colName = util.lowerFirst(side.table.name) + '_' + pc.name;
           addColumn(jt, {
             name: colName, type: pc.type, pk: true,
-            nn: true, fk: { table: side.table.name, column: pc.name }
+            nn: true, fk: { table: side.table.name, column: pc.name, group: grp }
           });
         });
       });
@@ -717,21 +740,20 @@ window.ERSCHEMA = (function () {
           }
           let marked = 0;
           wanted.forEach(function (w) {
+            let hit = false;
             table.columns.forEach(function (c) {
               if (c.fk && c.fk.table === w.table.name && c.fk.column === w.pc.name) {
-                c.pk = true; c.nn = true; marked += 1;
+                c.pk = true; c.nn = true; marked += 1; hit = true;
               }
             });
-          });
-          if (!marked) {
-            wanted.forEach(function (w) {
+            if (!hit) {
               addColumn(table, {
                 name: util.lowerFirst(w.table.name) + '_' + w.pc.name, type: w.pc.type,
-                pk: true, nn: true, fk: { table: w.table.name, column: w.pc.name }, note: '外键主键'
+                pk: true, nn: true, fk: { table: w.table.name, column: w.pc.name, group: 'fkpk:' + w.table.name }, note: '外键主键'
               });
-            });
-            marked = wanted.length;
-          }
+              marked += 1;
+            }
+          });
           const fkNames = wanted.map(function (w) { return w.table.name + '.' + w.pc.name; }).join(', ');
           notes.push(tr(
             '实体「' + ent.name + '」的主键由外键充当：' + fkNames + '。',

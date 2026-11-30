@@ -2695,3 +2695,50 @@ window.DDB_I18N_DICT = {
   D.zh.texts["Foreign keys"] = "外键引用";
   D.zh.texts["Unique"] = "唯一约束";
 })();
+
+/* patch-keychain-translater-ui — FK PK toggle, translatER FK grouping, file menu strings */
+(function () {
+  var D = window.DDB_I18N_DICT; if (!D || !D.en || !D.it) return;
+  var m = {
+    "还没有外键。添加后可标记为外部标识（PK），在画布中显示外键标识符号。": [
+      "No foreign keys yet. Once added, mark it PK to treat it as an external identifier.",
+      "Nessuna chiave esterna. Una volta aggiunta, attivala come PK per usarla come identificatore esterno."
+    ],
+    "切换是否参与实体主键 / 复合标识 (PK)": [
+      "Toggle participation in entity PK / composite key",
+      "Attiva o disattiva la partecipazione alla chiave primaria / composta"
+    ],
+    "Group FK": ["组合外键", "Raggruppa FK"],
+    "Composite FK group": ["组合外键分组", "Gruppo chiave esterna composta"],
+    "Group name (same label groups FK attributes together)": [
+      "组名（相同的标签会把多个外键属性归为同一组）",
+      "Nome del gruppo (la stessa etichetta raggruppa gli attributi FK)"
+    ],
+    "已解锁 Translate 与 SQL DDL 选项": [
+      "Unlocked Translate & SQL DDL options",
+      "Opzioni Translate e SQL DDL sbloccate"
+    ],
+    "已隐藏 Translate 与 SQL DDL 选项": [
+      "Hidden Translate & SQL DDL options",
+      "Opzioni Translate e SQL DDL nascoste"
+    ],
+    "Use the File menu (Sample ER, Open saved ER, Import JSON), or start typing tables on the right.": [
+      "可在左上角 File 菜单载入示例、打开已保存 ER 或导入 JSON，也可以直接在右侧建表。",
+      "Usa il menu File (ER di esempio, Apri ER salvato, Importa JSON) oppure inizia a scrivere le tabelle a destra."
+    ]
+  };
+  Object.keys(m).forEach(function (k) {
+    if (k === "Group FK" || k === "Composite FK group" || k === "Group name (same label groups FK attributes together)" || k === "Use the File menu (Sample ER, Open saved ER, Import JSON), or start typing tables on the right.") {
+      D.en.texts[k] = k;
+      D.zh.texts[k] = m[k][0];
+      D.it.texts[k] = m[k][1];
+    } else {
+      D.zh.texts[k] = k;
+      D.en.texts[k] = m[k][0];
+      D.it.texts[k] = m[k][1];
+      D.zh.attrs[k] = k;
+      D.en.attrs[k] = m[k][0];
+      D.it.attrs[k] = m[k][1];
+    }
+  });
+})();

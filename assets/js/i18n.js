@@ -302,8 +302,8 @@
 
   function setLang(next) {
     if (next !== 'zh' && next !== 'en' && next !== 'it') return;
-    var reduce = false;
-    try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { }
+    var reduce = document.documentElement.getAttribute('data-motion') === 'off';
+    try { if (!reduce) reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) { }
     if (!reduce) {
       document.body.classList.add('lang-switching');
       window.clearTimeout(setLang._timer);
@@ -316,7 +316,7 @@
     if (!reduce) {
       setLang._timer = window.setTimeout(function () {
         document.body.classList.remove('lang-switching');
-      }, 280);
+      }, 180);
     }
     try { window.dispatchEvent(new CustomEvent('ddb:lang', { detail: { lang: lang } })); } catch (e) { }
   }
