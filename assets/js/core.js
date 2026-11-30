@@ -54,7 +54,15 @@ window.DDB = (function () {
       if (/^\d/.test(v)) v = 'x_' + v;
       return v;
     },
-    lowerFirst(s) { return s ? s.charAt(0).toLowerCase() + s.slice(1) : s; },
+    lowerFirst(s) {
+      if (!s) return s;
+      const str = String(s);
+      if (str === str.toUpperCase()) return str.toLowerCase();
+      return str
+        .replace(/^(\p{Lu}+)(?=\p{Lu}\p{Ll})/u, function (m) { return m.toLowerCase(); })
+        .replace(/^(\p{Lu}+)(?=[_\d-]|$)/u, function (m) { return m.toLowerCase(); })
+        .replace(/^\p{Lu}/u, function (m) { return m.toLowerCase(); });
+    },
     uniqueName(base, taken) {
       const used = new Set((taken || []).map(function (x) { return String(x).toLowerCase(); }));
       if (!used.has(String(base).toLowerCase())) return base;
